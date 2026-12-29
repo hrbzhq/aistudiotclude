@@ -66,8 +66,49 @@ curl http://10.0.0.10:8001/v1/embeddings \
 
 两个都返回正常 JSON 才能继续。
 
-## 三、第二步：部署应用
+### 扫描件 OCR 的模型/依赖准备
 
+招投标行业的招标文件大量是扫描件，OCR 基本是必配项。两种方案任选其一：
+
+**方案 1：本地 PaddleOCR（推荐，免费、不占 GPU、中文精度好）**
+
+```bash
+pip install -r backend/requirements-ocr.txt
+# 首次运行会自动下载约 20MB 检测/识别模型，需要能访问外网
+# 无外网时：手动下载模型并放到 ~/.paddleocr/ 下，或用 PADDLEOCR_HOME 指定目录
+```
+
+**方案 2：内网视觉模型（零额外依赖，复用已有网关）**
+
+在模型服务上再部署一个多模态模型（Qwen2.5-VL-7B 显存约 20GB，32B 需 4 卡以上）：
+
+```bash
+python -m vllm.entrypoints.openai.api_server \
+  --model Qwen/Qwen2.5-VL-7B-Instruct \
+  --served-model-name qwen2.5-vl-7b --port 8002 \
+  --limit-mm-per-prompt image=1
+```
+
+然后 `.env` 里：
+
+```ini
+OCR_PROVIDER=vlm
+OCR_VLM_MODEL=qwen2.5-vl-7b
+```
+
+两种能力对比：
+
+| | PaddleOCR | 视觉模型 |
+|---|---|---|
+| 速度 | 约 1~2 秒/页 | 约 5~20 秒/页（取决于显存与量化） |
+| 中文表格 | 结构还原一般 | 明显更好，能理解表头对应关系 |
+| 符号保真 | 好（★▲ 基本不丢） | 偶发漏标点，需靠提示词约束 |
+| 资源 | 纯 CPU 可跑 | 需要 GPU |
+| 依赖 | 较重（paddlepaddle ~500MB） | 无额外依赖 |
+
+> 建议默认用 PaddleOCR，把它作为底盘能力；对表格特别复杂的项目再切到视觉模型。
+
+## 三、第二步：部署应用
 ### 方式一：直接运行（开发 / 小规模）
 
 ```bash
@@ -154,6 +195,23 @@ systemctl daemon-reload && systemctl enable --now bid-agent
 |------|------|------|
 | `SECTION_DEFAULT_WORDS` | `900` | 单章目标字数。技术方案章节可单独在界面上调大 |
 
+### OCR 相关
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `OCR_PROVIDER` | `auto` | `auto`（paddle→vlm 依次回退）/ `paddle` / `vlm` / `none` |
+| `OCR_MIN_CHARS_PER_PAGE` | `30` | 单页文本少于此值即判定为扫描页。电子版页眉字数很多的文档可适当调高 |
+| `OCR_DPI` | `200` | 渲染扫描页的分辨率。太小识别率差，太大会变慢，200~300 合适 |
+| `OCR_LANG` | `ch` | PaddleOCR 语言包，纯英文文档可改 `en` 提速 |
+| `OCR_MAX_PAGES` | `300` | 需 OCR 页数上限。**超限会直接报错而不是丢页** |
+| `OCR_VLM_MODEL` | 空 | 视觉模型名，留空则复用 `LLM_MODEL` |
+| `OCR_VLM_TIMEOUT` | `300` | 单页视觉识别超时（秒）。高分辨率大图需要调大 |
+
+调整建议：
+- 扫描件识别率低 → 先把 `OCR_DPI` 提到 300
+- 大量扫描件的项目解析太慢 → 考虑换 GPU 视觉模型，或在业务侧先把 PDF 预处理成文本版
+- 确认无扫描件、想省资源 → `OCR_PROVIDER=none`，但扫描件会直接报错而非静默通过
+
 ## 五、第四步：上线验证
 
 ```bash
@@ -229,6 +287,12 @@ systemctl start bid-agent
 | 上传大文件 413 | Nginx 限制 | 调 `client_max_body_size` |
 | 长任务超时 504 | Nginx 读超时 | 调 `proxy_read_timeout` |
 | 导出 Word 目录无页码 | 域未更新 | 打开文档 Ctrl+A 后按 F9 |
+| 报「检测到 N 页扫描件，但 OCR 未启用」 | OCR 未配置 | 装 `requirements-ocr.txt` 或配 `OCR_PROVIDER=vlm` |
+| OCR 提供方显示 `未启用` | paddle 未装且 vlm 不可用 | `curl /api/system/ocr` 看具体原因 |
+| 扫描页识别出乱码 | DPI 太低或图片倾斜 | 提高 `OCR_DPI` 到 300；预处理纠偏 |
+| OCR 后仍有页显示「未识别出文字」 | 该页可能是空白页或纯图 | 详情页橙色横幅会列出页码，人工核对原件 |
+| PaddleOCR 首次运行卡住 | 在下载模型，需外网 | 配代理，或手工放模型到 `~/.paddleocr/` |
+| 视觉模型 OCR 很慢 | 7B 以上模型 + 高分辨率图 | 换 7B 量化版，或降 `OCR_DPI` 到 150 |
 
 ## 九、安全加固清单
 

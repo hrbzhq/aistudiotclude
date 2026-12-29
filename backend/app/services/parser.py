@@ -1,5 +1,7 @@
 """文档解析：PDF / DOCX / TXT → 纯文本 + 分段。
 
+PDF 逐页判断：有文本层直接用，没有（或极少）就渲染成图片走 OCR，
+因此「电子版 + 扫描附件」混合的招标文件也能完整解析。
 抽取时保留页码，便于后续在标书中做「要求出处」溯源。
 """
 
@@ -19,6 +21,27 @@ class ParsedDoc:
     text: str
     page_count: int = 0
     pages: list[str] = field(default_factory=list)
+    # 走过 OCR 的页码（从 1 开始）
+    ocr_pages: list[int] = field(default_factory=list)
+    # 既无文本层、OCR 又失败的页码 —— 这些页的内容等于丢失，必须告警
+    blank_pages: list[int] = field(default_factory=list)
+
+    @property
+    def warning(self) -> str:
+        """给业务人员看的识别缺口提示，空字符串表示无缺口。"""
+        parts: list[str] = []
+        if self.ocr_pages:
+            parts.append(f"第 {_join_pages(self.ocr_pages[:20])} 页为扫描页，已通过 OCR 识别")
+        if self.blank_pages:
+            parts.append(
+                f"第 {_join_pages(self.blank_pages[:20])} 页未能识别出文字，"
+                "可能包含星号项或评分要求，请务必人工核对原文件"
+            )
+        return "；".join(parts)
+
+
+def _join_pages(pages: list[int]) -> str:
+    return "、".join(str(p) for p in pages)
 
 
 class ParseError(RuntimeError):
@@ -42,22 +65,84 @@ def parse_document(path: str | Path) -> ParsedDoc:
 
 
 def _parse_pdf(path: Path) -> ParsedDoc:
+    """逐页处理：有文本层直接用，没有就转图片走 OCR。
+
+    真实的招标文件经常是「前几页电子版 + 中间夹扫描附件」的混合形态，
+    所以必须逐页判断，不能整份文档一刀切。
+    """
     try:
         import fitz  # PyMuPDF
     except ImportError as exc:  # pragma: no cover
         raise ParseError("缺少 PyMuPDF，请安装 pymupdf") from exc
 
-    pages: list[str] = []
-    with fitz.open(path) as doc:
-        for page in doc:
-            pages.append(page.get_text("text"))
+    from ..config import settings
+    from .ocr import OCRError, get_provider
 
-    text = "\n\n".join(p for p in pages if p)
+    provider = get_provider()
+    pages: list[str] = []
+    ocr_pages: list[int] = []
+    blank_pages: list[int] = []
+
+    with fitz.open(path) as doc:
+        total = len(doc)
+        scanned: list[int] = [
+            idx for idx, page in enumerate(doc, start=1)
+            if len(page.get_text("text").strip()) < settings.ocr_min_chars_per_page
+        ]
+
+        if scanned and provider is None:
+            raise ParseError(
+                f"检测到 {len(scanned)} 页扫描件（第 {_join_pages(scanned[:20])} 页），"
+                "但 OCR 未启用。请安装 PaddleOCR（pip install -r backend/requirements-ocr.txt）"
+                "或部署视觉模型后设置 OCR_PROVIDER=paddle|vlm。"
+            )
+
+        if len(scanned) > settings.ocr_max_pages:
+            raise ParseError(
+                f"需要 OCR 的页面有 {len(scanned)} 页，超过上限 OCR_MAX_PAGES={settings.ocr_max_pages}。"
+                "请分批上传，或调高该配置后重试。"
+            )
+
+        for page_no, page in enumerate(doc, start=1):
+            text = page.get_text("text")
+
+            if len(text.strip()) >= settings.ocr_min_chars_per_page:
+                pages.append(text)
+                continue
+
+            # 文本层为空或极少，判定为扫描页
+            try:
+                png = page.get_pixmap(dpi=settings.ocr_dpi).tobytes("png")
+                ocr_text = provider.recognize(png, page_no)
+            except OCRError as exc:
+                logger.warning("第 %s/%s 页 OCR 失败: %s", page_no, total, exc)
+                ocr_text = ""
+
+            if ocr_text.strip():
+                ocr_pages.append(page_no)
+                pages.append(ocr_text)
+            else:
+                blank_pages.append(page_no)
+                pages.append("")
+
+    text = "\n\n".join(p for p in pages if p.strip())
     if not text.strip():
         raise ParseError(
-            "PDF 未提取到文本，可能是扫描件。请先做 OCR（如 PaddleOCR / MinerU）后再上传。"
+            "PDF 未提取到任何文本。若为扫描件，请确认 OCR 提供方可用后重试。"
         )
-    return ParsedDoc(text=text, page_count=len(pages), pages=pages)
+
+    if ocr_pages:
+        logger.info("招标文件 OCR 完成，识别页数 %s", len(ocr_pages))
+    if blank_pages:
+        logger.warning("以下页面未能识别出文字，可能丢失内容: %s", blank_pages)
+
+    return ParsedDoc(
+        text=text,
+        page_count=len(pages),
+        pages=pages,
+        ocr_pages=ocr_pages,
+        blank_pages=blank_pages,
+    )
 
 
 def _parse_docx(path: Path) -> ParsedDoc:
@@ -91,7 +176,9 @@ def _parse_docx(path: Path) -> ParsedDoc:
 
     text = "\n".join(blocks).strip()
     if not text:
-        raise ParseError("DOCX 未提取到内容")
+        raise ParseError(
+            "DOCX 未提取到文字。若正文全部是扫描图片，请先转成 PDF 再上传以启用 OCR。"
+        )
     return ParsedDoc(text=text, page_count=1, pages=[text])
 
 

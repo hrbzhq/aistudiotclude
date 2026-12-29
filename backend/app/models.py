@@ -69,6 +69,8 @@ class Tender(Base):
     # pending / parsing / ready / failed
     parse_status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     parse_error: Mapped[str] = mapped_column(Text, default="")
+    # 非致命提示，如「第 12 页为扫描页已 OCR」「第 30 页未识别出文字，需人工核对」
+    parse_warning: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     projects: Mapped[list["BidProject"]] = relationship(

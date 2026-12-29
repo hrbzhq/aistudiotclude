@@ -36,6 +36,20 @@ class Settings(BaseSettings):
     # ---------- 生成 ----------
     section_default_words: int = 900
 
+    # ---------- OCR（扫描件识别）----------
+    # auto: 优先 PaddleOCR，不可用则回退内网视觉模型；也可显式指定 paddle / vlm
+    # none: 关闭 OCR，扫描页会被记为识别缺口并在接口里告警
+    ocr_provider: str = "auto"
+    # 单页文本少于该字符数就判定为扫描页，转去 OCR
+    ocr_min_chars_per_page: int = 30
+    ocr_dpi: int = 200
+    ocr_lang: str = "ch"
+    # 整份文档 OCR 页数上限，超出直接报错，避免静默丢弃页面
+    ocr_max_pages: int = 300
+    # 视觉模型名，留空则复用 LLM_MODEL
+    ocr_vlm_model: str = ""
+    ocr_vlm_timeout: int = 300
+
     @property
     def db_path(self) -> Path:
         return self.data_dir / "app.db"

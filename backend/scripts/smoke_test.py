@@ -82,6 +82,33 @@ def make_docx(path: Path, content: str, title: str) -> Path:
     return path
 
 
+def make_scanned_pdf(path: Path, pages: int = 2) -> Path:
+    """造一份「只有图片、没有文本层」的 PDF，用于验证 OCR 链路。
+
+    做法：先生成带文字的页面 → 渲染成 PNG → 用图片重建 PDF，
+    这样 page.get_text() 返回空，正是扫描件的特征。
+    """
+    import fitz
+
+    images: list[bytes] = []
+    for idx in range(pages):
+        src = fitz.open()
+        page = src.new_page()
+        page.insert_text((72, 100), f"SCANNED TENDER PAGE {idx + 1}", fontsize=20)
+        page.insert_text((72, 140), "Star item: qualification required", fontsize=12)
+        images.append(page.get_pixmap(dpi=150).tobytes("png"))
+        src.close()
+
+    out = fitz.open()
+    for png in images:
+        rect = fitz.open("png", png)[0].rect
+        page = out.new_page(width=rect.width, height=rect.height)
+        page.insert_image(page.rect, stream=png)
+    out.save(str(path))
+    out.close()
+    return path
+
+
 def wait_for(fn, label: str, timeout: float = 120.0, interval: float = 2.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -167,6 +194,35 @@ def main() -> int:
         f"资质 {len(extracted['qualifications'])} 条，"
         f"评分项 {len(extracted['scoring_items'])} 条"
     )
+
+    print("4b) 扫描件 OCR 验证")
+    ocr_info = client.get("/api/system/ocr").json()
+    print(f"   OCR 提供方: {ocr_info.get('active') or '未启用'}")
+    if ocr_info.get("active"):
+        scanned = make_scanned_pdf(tmp / "扫描件招标文件.pdf", pages=2)
+        resp = client.post(
+            "/api/tenders",
+            files={"file": (scanned.name, scanned.read_bytes())},
+            data={"name": "扫描件测试"},
+        )
+        resp.raise_for_status()
+        scanned_id = resp.json()["id"]
+
+        def scanned_ready():
+            data = client.get(f"/api/tenders/{scanned_id}").json()
+            if data["parse_status"] in {"ready", "failed"}:
+                return data
+            return None
+
+        result = wait_for(scanned_ready, "扫描件 OCR 解析", timeout=300)
+        if result["parse_status"] != "ready":
+            print("   失败:", result["parse_error"])
+            return 1
+        if not result["parse_warning"]:
+            print("   警告：未产生 OCR 提示，扫描页可能没走 OCR")
+        print(f"   OK，{result['parse_warning'] or '无提示'}")
+    else:
+        print("   跳过（未安装 PaddleOCR 且未配置视觉模型）")
 
     print("5) 创建标书项目")
     project = client.post("/api/projects", json={"tender_id": tender_id}).json()

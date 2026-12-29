@@ -12,8 +12,9 @@
 | 定位 | 面向企业投标场景的**纯私有化** AI 标书生成系统 |
 | 后端 | Python 3.10+ / FastAPI / SQLAlchemy 2.0 / SQLite |
 | 模型接入 | 任意 OpenAI 兼容服务（vLLM / Ollama / Xinference / 自建网关） |
+| 扫描件 | 逐页 OCR，PaddleOCR 本地识别 / 内网视觉模型，可插拔 |
 | 前端 | 原生 JS 单页，无构建步骤 |
-| 主工作流 | 招标解析 → 目录规划 → 章节生成 → AI 改写 → 合规校验 → Word 导出 |
+| 主工作流 | 招标解析（含 OCR） → 目录规划 → 章节生成 → AI 改写 → 合规校验 → Word 导出 |
 
 技术选型的第一原则是**零外部 SaaS 依赖**：不引入 Redis、向量数据库、消息队列，
 全部状态落在 `backend/data/` 一个目录里，客户现场一条命令即可跑起来。
@@ -33,6 +34,7 @@
 │   ├── jobs.py          后台作业（独立 DB 会话）
 │   ├── api/             HTTP 路由层
 │   └── services/        领域服务层
+│       └── ocr/         扫描件识别（paddle / vlm 可插拔）
 ├── backend/scripts/
 │   ├── mock_llm.py      Mock 模型服务（无 GPU 也能联调）
 │   └── smoke_test.py    端到端冒烟测试
@@ -100,14 +102,35 @@ Tender ──1:N──> BidProject ──1:N──> BidSection
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
-| [ParsedDoc](file:///workspace/backend/app/services/parser.py#L18-L22) | L18 | 解析结果：`text` + `page_count` + `pages`（保留页码便于溯源） |
-| [parse_document()](file:///workspace/backend/app/services/parser.py#L28-L41) | L28 | 按后缀分发 PDF / DOCX / TXT |
-| [_parse_pdf()](file:///workspace/backend/app/services/parser.py#L44-L60) | L44 | PyMuPDF 逐页取文本；**无文本层直接报错并提示先做 OCR** |
-| [_parse_docx()](file:///workspace/backend/app/services/parser.py#L63-L95) | L63 | 段落 + 表格；表格转 Markdown（评分表大量存在于表格里） |
-| [split_text()](file:///workspace/backend/app/services/parser.py#L108-L141) | L108 | 按段落边界切片，带 overlap 保语义连贯 |
-| [window_text()](file:///workspace/backend/app/services/parser.py#L144-L159) | L144 | 长招标文件分窗，尽量在换行处断开 |
+| [ParsedDoc](file:///workspace/backend/app/services/parser.py#L20-L45) | L20 | 解析结果：`text`、`pages`、`ocr_pages`、`blank_pages`，以及 `warning` 属性（L30） |
+| [parse_document()](file:///workspace/backend/app/services/parser.py#L51-L64) | L51 | 按后缀分发 PDF / DOCX / TXT |
+| [_parse_pdf()](file:///workspace/backend/app/services/parser.py#L67-L145) | L67 | **逐页判断文本密度**，扫描页渲染成 PNG 走 OCR；缺页记入 `blank_pages` |
+| [_parse_docx()](file:///workspace/backend/app/services/parser.py#L148-L182) | L148 | 段落 + 表格；表格转 Markdown（评分表大量存在于表格里） |
+| [split_text()](file:///workspace/backend/app/services/parser.py#L195-L228) | L195 | 按段落边界切片，带 overlap 保语义连贯 |
+| [window_text()](file:///workspace/backend/app/services/parser.py#L231-L246) | L231 | 长招标文件分窗，尽量在换行处断开 |
 
-### 4.3 招标文件抽取 [extractor.py](file:///workspace/backend/app/services/extractor.py)
+`_parse_pdf` 是「混合形态」的关键：真实招标文件常是电子版正文夹扫描附件，
+所以它按页判断而不是整份文档一刀切。判定阈值是 `OCR_MIN_CHARS_PER_PAGE`。
+
+### 4.3 扫描件识别 [ocr/](file:///workspace/backend/app/services/ocr)
+
+可插拔 OCR 层，两种实现共用同一接口，业务代码感知不到差异。
+
+| 文件 / 符号 | 职责 |
+|-------------|------|
+| [base.py](file:///workspace/backend/app/services/ocr/base.py) | `OCRProvider` 抽象基类（`available()` + `recognize()`）、`OCRError`、`OCRPageResult` |
+| [paddle_provider.py](file:///workspace/backend/app/services/ocr/paddle_provider.py) | 本地 PaddleOCR；引擎进程级单例，按识别框 y 坐标排序还原阅读顺序 |
+| [vlm_provider.py](file:///workspace/backend/app/services/ocr/vlm_provider.py) | 内网视觉模型；把页面 PNG 以 base64 塞进多模态 messages |
+| [get_provider()](file:///workspace/backend/app/services/ocr/__init__.py#L28-L65) | 按 `OCR_PROVIDER` 选择并缓存；`auto` 时按 paddle → vlm 回退 |
+| [describe()](file:///workspace/backend/app/services/ocr/__init__.py#L68-L78) | 健康检查用：报告配置值与实际生效的提供方 |
+
+PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」二元组，
+以兼容 2.x 与 3.x 不同的返回结构——版本升级不会让识别静默返回空。
+
+视觉模型的 system prompt 明确要求「逐字转写、禁止总结、禁止纠错、★▲ 原样保留」，
+因为视觉模型默认倾向概括，而招标文件里一个星号都不能动。
+
+### 4.4 招标文件抽取 [extractor.py](file:///workspace/backend/app/services/extractor.py)
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
@@ -126,8 +149,7 @@ Tender ──1:N──> BidProject ──1:N──> BidSection
 `TenderExtraction` 聚合 `StarRequirement` / `QualificationItem` / `ScoringItem`，
 另有 `format_requirements` / `required_documents` / `response_points` / `notes` 四个字符串数组。
 
-### 4.4 知识库 [knowledge.py](file:///workspace/backend/app/services/knowledge.py)
-
+### 4.5 知识库 [knowledge.py](file:///workspace/backend/app/services/knowledge.py)
 | 函数 | 行号 | 职责 |
 |------|------|------|
 | [ingest_document()](file:///workspace/backend/app/services/knowledge.py#L59-L98) | L59 | 解析 → 切片 → 向量化 → 落库；失败写 `doc.error` |
@@ -142,7 +164,7 @@ Tender ──1:N──> BidProject ──1:N──> BidSection
 
 换 embedding 模型会导致维度变化，`search()` 在维度不匹配时**直接抛错**而不是返回错误结果。
 
-### 4.5 目录规划 [outline.py](file:///workspace/backend/app/services/outline.py)
+### 4.6 目录规划 [outline.py](file:///workspace/backend/app/services/outline.py)
 
 单一入口 [build_outline()](file:///workspace/backend/app/services/outline.py#L76-L140)。
 
@@ -153,7 +175,7 @@ Tender ──1:N──> BidProject ──1:N──> BidSection
 1. `requirement_refs` 用 `valid_refs` 集合过滤，防止模型编造 id（[outline.py#L111-L126](file:///workspace/backend/app/services/outline.py#L111-L126)）
 2. `level` 强制收敛到 1 或 2，非法值兜底为 1
 
-### 4.6 章节生成 [generator.py](file:///workspace/backend/app/services/generator.py)
+### 4.7 章节生成 [generator.py](file:///workspace/backend/app/services/generator.py)
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
@@ -168,7 +190,7 @@ Tender ──1:N──> BidProject ──1:N──> BidSection
 
 - [PLACEHOLDER_PATTERN](file:///workspace/backend/app/services/exporter.py#L34-L34) + [count_pending_placeholders()](file:///workspace/backend/app/services/exporter.py#L236-L238)
 
-### 4.7 合规校验 [compliance.py](file:///workspace/backend/app/services/compliance.py)
+### 4.8 合规校验 [compliance.py](file:///workspace/backend/app/services/compliance.py)
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
@@ -182,7 +204,7 @@ Tender ──1:N──> BidProject ──1:N──> BidSection
 
 批次大小 `BATCH_SIZE = 8`，控制单次 token 消耗。
 
-### 4.8 Word 导出 [exporter.py](file:///workspace/backend/app/services/exporter.py)
+### 4.9 Word 导出 [exporter.py](file:///workspace/backend/app/services/exporter.py)
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
@@ -237,19 +259,26 @@ FastAPI 的 `BackgroundTasks` 在请求返回后同进程执行，**请求级会
 ```
 main.py
  ├─ config.py ────────────── 全局单例 settings
- ├─ db.py ────────────────── 引擎 / 会话 / Base
- ├─ api/system.py  ───────── llm.health()
+ ├─ db.py ────────────────── 引擎 / 会话 / Base / 增量补列
+ ├─ api/system.py  ───────── llm.health(), ocr.describe()
  ├─ api/knowledge.py ─────── knowledge, jobs.ingest_knowledge_job
  ├─ api/tender.py ────────── extractor, knowledge, jobs.parse_tender_job
  └─ api/project.py ───────── extractor, outline, generator, compliance, exporter, jobs
                                 │
                                 ▼
-                        services/*  ── 仅 llm.py 向外发 HTTP
+                        services/*
+                          ├─ parser.py ──> ocr/ ──> llm.py（vlm 时）
+                          ├─ extractor.py ───────> llm.py
+                          ├─ outline.py ─────────> llm.py
+                          ├─ knowledge.py ───────> llm.py
+                          ├─ generator.py ───────> llm.py, knowledge.py
+                          └─ compliance.py ──────> llm.py
 ```
 
 依赖规则：
 - `services/` **不得** import `api/`（单向依赖）
 - 只有 [llm.py](file:///workspace/backend/app/services/llm.py) 允许发起对外 HTTP 请求
+- `parser.py` 在函数内部延迟 import `ocr`，避免 `ocr → llm` 与 `parser` 形成导入环
 - `models.py` 不依赖任何 service，避免循环导入
 - `db.init_db()` 内部延迟 import `models`，规避导入环
 
@@ -280,9 +309,10 @@ main.py
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
+.venv/bin/pip install -r backend/requirements-ocr.txt   # 可选：扫描件 OCR
 
 cp backend/.env.example backend/.env
-# 编辑 LLM_BASE_URL / LLM_MODEL / LLM_EMBED_MODEL
+# 编辑 LLM_BASE_URL / LLM_MODEL / LLM_EMBED_MODEL（OCR 默认 auto）
 
 cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080
 ```
@@ -299,8 +329,18 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080       # 终端
 ```
 
 [mock_llm.py](file:///workspace/backend/scripts/mock_llm.py) 按 prompt 关键词返回结构化假数据，
-[smoke_test.py](file:///workspace/backend/scripts/smoke_test.py) 造一份招标文件与业绩资料，
-跑完 解析→目录→生成→校验→导出 全流程并落盘 .docx。
+并支持多模态请求（`_has_image` 判定后返回模拟 OCR 文本），因此能验证扫描件链路。
+[smoke_test.py](file:///workspace/backend/scripts/smoke_test.py) 会造一份招标文件、一份业绩资料，
+以及一份「只有图片、没有文本层」的扫描件 PDF（`make_scanned_pdf`），
+跑完 解析→OCR→目录→生成→校验→导出 全流程并落盘 .docx。
+
+### 安装可选的本地 OCR
+
+```bash
+.venv/bin/pip install -r backend/requirements-ocr.txt
+```
+
+不装也能跑：`OCR_PROVIDER=auto` 会回退到内网视觉模型；两者都不可用时扫描件会明确报错。
 
 ### Docker
 
@@ -322,6 +362,7 @@ docker compose up -d --build
 | 模型 | `LLM_BASE_URL`、`LLM_MODEL`、`LLM_EMBED_MODEL`、`LLM_TIMEOUT`、`LLM_MAX_TOKENS`、`LLM_CONTEXT_CHARS` |
 | 检索 | `CHUNK_SIZE`、`CHUNK_OVERLAP`、`RETRIEVAL_TOP_K`、`RETRIEVAL_MIN_SCORE` |
 | 生成 | `SECTION_DEFAULT_WORDS` |
+| OCR | `OCR_PROVIDER`、`OCR_MIN_CHARS_PER_PAGE`、`OCR_DPI`、`OCR_MAX_PAGES`、`OCR_VLM_MODEL` |
 | 服务 | `HOST`、`PORT`、`DATA_DIR` |
 
 **最容易配错的是 `LLM_CONTEXT_CHARS`**：它必须小于模型的上下文窗口。
@@ -335,9 +376,10 @@ docker compose up -d --build
 
 1. [models.py](file:///workspace/backend/app/models.py) — 先看懂 5 张表和 `requirement_refs`
 2. [schemas.py](file:///workspace/backend/app/schemas.py) — 看懂 `TenderExtraction` 的结构
-3. [extractor.py](file:///workspace/backend/app/services/extractor.py) — 招标文件怎么变成结构化数据
-4. [outline.py](file:///workspace/backend/app/services/outline.py) — 要求怎么分配到章节
-5. [generator.py](file:///workspace/backend/app/services/generator.py) — 章节怎么生成（重点看 prompt）
-6. [compliance.py](file:///workspace/backend/app/services/compliance.py) — 怎么检查漏项
-7. [exporter.py](file:///workspace/backend/app/services/exporter.py) — 怎么落成 Word
-8. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程
+3. [parser.py](file:///workspace/backend/app/services/parser.py) + [ocr/](file:///workspace/backend/app/services/ocr) — 文件怎么变成文本（含扫描件处理）
+4. [extractor.py](file:///workspace/backend/app/services/extractor.py) — 文本怎么变成结构化数据
+5. [outline.py](file:///workspace/backend/app/services/outline.py) — 要求怎么分配到章节
+6. [generator.py](file:///workspace/backend/app/services/generator.py) — 章节怎么生成（重点看 prompt）
+7. [compliance.py](file:///workspace/backend/app/services/compliance.py) — 怎么检查漏项
+8. [exporter.py](file:///workspace/backend/app/services/exporter.py) — 怎么落成 Word
+9. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程

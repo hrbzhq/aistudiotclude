@@ -26,6 +26,7 @@ def _to_out(tender: Tender) -> TenderOut:
         page_count=tender.page_count,
         parse_status=tender.parse_status,
         parse_error=tender.parse_error,
+        parse_warning=tender.parse_warning,
         extracted=extractor.from_json(tender.extracted_json),
         created_at=tender.created_at,
     )

@@ -190,6 +190,16 @@ button.export { background: #16a34a; border-color: #16a34a; color: #fff; }
 /* ---------- 招标详情 ---------- */
 .detail { margin-top: 8px; }
 
+.warn-banner {
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  background: #3a2c10;
+  border-left: 3px solid var(--warn);
+  border-radius: 4px;
+  font-size: 13px;
+  color: #fbbf24;
+}
+
 .detail h4 {
   font-size: 13px;
   margin: 16px 0 8px;

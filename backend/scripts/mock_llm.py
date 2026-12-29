@@ -26,7 +26,8 @@ EMBED_DIM = 256
 
 class ChatMessage(BaseModel):
     role: str
-    content: str
+    # 视觉请求的 content 是数组（含 image_url），所以这里放宽类型
+    content: str | list
 
 
 class ChatRequest(BaseModel):
@@ -42,14 +43,53 @@ class EmbedRequest(BaseModel):
 
 
 def _text_of(req: ChatRequest) -> tuple[str, str]:
-    system = "".join(m.content for m in req.messages if m.role == "system")
-    user = "".join(m.content for m in req.messages if m.role == "user")
-    return system, user
+    """返回 (system 文本, user 文本)，同时把多模态数组里的文本拼出来。"""
+    system_parts: list[str] = []
+    user_parts: list[str] = []
+
+    for msg in req.messages:
+        if isinstance(msg.content, str):
+            chunk = msg.content
+        else:
+            chunk = "".join(
+                part.get("text", "")
+                for part in msg.content
+                if isinstance(part, dict) and part.get("type") == "text"
+            )
+        if msg.role == "system":
+            system_parts.append(chunk)
+        elif msg.role == "user":
+            user_parts.append(chunk)
+
+    return "".join(system_parts), "".join(user_parts)
+
+
+def _has_image(req: ChatRequest) -> bool:
+    for msg in req.messages:
+        if isinstance(msg.content, list) and any(
+            isinstance(part, dict) and part.get("type") == "image_url" for part in msg.content
+        ):
+            return True
+    return False
 
 
 # --------------------------------------------------------------------------
 # 各类任务返回的假数据
 # --------------------------------------------------------------------------
+def _mock_ocr_text() -> str:
+    """模拟视觉模型的扫描页转写结果，内容带星号项以验证后续抽取链路。"""
+    return (
+        "某某产业园区智能化系统建设项目 招标文件（扫描页）\n\n"
+        "第二章 投标人资格要求\n"
+        "★投标人须具备电子与智能化工程专业承包二级及以上资质。\n"
+        "▲投标人须提供所投视频监控设备的原厂授权书及售后服务承诺函。\n\n"
+        "第四章 评分办法\n"
+        "| 类别 | 评分项 | 分值 |\n"
+        "| 商务部分 | 类似业绩 | 10 |\n"
+        "| 技术部分 | 技术方案完整性 | 25 |\n"
+    )
+
+
 def _tender_extraction() -> dict:
     return {
         "project_name": "某某产业园区智能化系统建设项目",
@@ -166,7 +206,10 @@ def _section_text(user: str) -> str:
 def chat_completions(req: ChatRequest) -> dict:
     system, user = _text_of(req)
 
-    if "招投标专家" in system and "star_requirements" in user:
+    if _has_image(req):
+        # 视觉模型 OCR 请求：返回固定转写结果，用于验证 OCR 链路
+        content = _mock_ocr_text()
+    elif "招投标专家" in system and "star_requirements" in user:
         content = json.dumps(_tender_extraction(), ensure_ascii=False)
     elif "投标总监" in system or ("outline" in user and "requirement_refs" in user):
         content = json.dumps(_outline(), ensure_ascii=False)

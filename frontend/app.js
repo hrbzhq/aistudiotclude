@@ -182,7 +182,8 @@ async function loadTenders() {
           <div class="main">
             <div class="title">${esc(t.name)}</div>
             <div class="meta">${esc(t.filename)} · ${t.page_count} 页
-              ${t.parse_error ? ` · <span style="color:var(--bad)">${esc(t.parse_error)}</span>` : ""}</div>
+              ${t.parse_error ? ` · <span style="color:var(--bad)">${esc(t.parse_error)}</span>` : ""}
+              ${t.parse_warning ? `<br><span style="color:var(--warn)">${esc(t.parse_warning)}</span>` : ""}</div>
           </div>
           <span class="tag ${cls}">${label}</span>
           <button data-view-tender="${t.id}">查看抽取结果</button>
@@ -223,6 +224,10 @@ async function showTender(id) {
       .map(([key, label]) => `<dt>${label}</dt><dd>${esc(ex[key] || "—")}</dd>`)
       .join("");
 
+    const warnBanner = t.parse_warning
+      ? `<div class="warn-banner">识别提示：${esc(t.parse_warning)}</div>`
+      : "";
+
     const stars = ex.star_requirements.length
       ? ex.star_requirements.map((s) =>
         `<div class="star-item"><span class="tag bad">${esc(s.id)}</span>
@@ -252,6 +257,7 @@ async function showTender(id) {
       : `<div class="hint">—</div>`;
 
     $("#tender-detail").innerHTML = `
+      ${warnBanner}
       <h4>基本信息</h4>
       <dl class="kv">${kv}</dl>
       <h4>星号项 / 否决项（${ex.star_requirements.length}）</h4>

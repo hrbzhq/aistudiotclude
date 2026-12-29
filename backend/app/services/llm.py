@@ -37,15 +37,21 @@ def _get_client() -> httpx.Client:
 
 
 def chat(
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     *,
     temperature: float | None = None,
     max_tokens: int | None = None,
     stop: list[str] | None = None,
+    model: str | None = None,
+    timeout: int | None = None,
 ) -> str:
-    """普通对话补全，返回文本。"""
+    """普通对话补全，返回文本。
+
+    messages 的 content 允许是字符串，也允许是 OpenAI 多模态数组
+    （OCR 走视觉模型时会传 image_url）。
+    """
     payload: dict[str, Any] = {
-        "model": settings.llm_model,
+        "model": model or settings.llm_model,
         "messages": messages,
         "temperature": settings.llm_temperature if temperature is None else temperature,
         "max_tokens": settings.llm_max_tokens if max_tokens is None else max_tokens,
@@ -55,7 +61,11 @@ def chat(
         payload["stop"] = stop
 
     try:
-        resp = _get_client().post("/chat/completions", json=payload)
+        resp = _get_client().post(
+            "/chat/completions",
+            json=payload,
+            **({"timeout": timeout} if timeout else {}),
+        )
     except httpx.HTTPError as exc:  # 网络层失败
         raise LLMError(f"无法连接模型服务 {settings.llm_base_url}: {exc}") from exc
 

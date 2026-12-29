@@ -26,12 +26,15 @@ def parse_tender_job(tender_id: int) -> None:
 
         tender.parse_status = "parsing"
         tender.parse_error = ""
+        tender.parse_warning = ""
         db.commit()
 
         try:
             parsed = parser.parse_document(tender.stored_path)
             tender.raw_text = parsed.text
             tender.page_count = parsed.page_count
+            # OCR 识别缺口必须让人看到：漏掉的页里可能就是星号项
+            tender.parse_warning = parsed.warning[:2000]
             db.commit()
 
             extraction = extractor.extract(parsed.text)

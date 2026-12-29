@@ -98,6 +98,7 @@ class TenderOut(BaseModel):
     page_count: int
     parse_status: str
     parse_error: str = ""
+    parse_warning: str = ""
     extracted: TenderExtraction = Field(default_factory=TenderExtraction)
     created_at: datetime | None = None
 

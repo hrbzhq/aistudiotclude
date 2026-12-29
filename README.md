@@ -14,6 +14,7 @@
 | 模块 | 说明 |
 |------|------|
 | 招标文件解析 | PDF/Word 自动抽取项目信息、**星号项/否决项**、资质门槛、评分细则、格式要求、截止时间 |
+| **扫描件 OCR** | 逐页判断文本密度，扫描页自动转图识别；支持 PaddleOCR 与内网视觉模型两种后端 |
 | 目录规划 | 依据招标要求自动生成两级标书目录，并把每条要求强制分配到具体章节 |
 | 章节生成 | 结合企业知识库 RAG 检索素材，逐章起草正文 |
 | AI 改写 | 按指令重写章节（更简洁 / 强化技术细节 / 贴合评分点） |
@@ -27,6 +28,9 @@
 # 1. 安装依赖
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
+
+# 1b.（可选）安装本地 OCR，用于扫描版招标文件
+.venv/bin/pip install -r backend/requirements-ocr.txt
 
 # 2. 配置模型服务（内网 OpenAI 兼容网关）
 cp backend/.env.example backend/.env
@@ -73,8 +77,9 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 │   │   │   ├── tender.py        招标文件上传/解析/详情
 │   │   │   └── project.py       目录、章节生成、改写、校验、导出
 │   │   └── services/            领域服务层
-│   │       ├── llm.py           OpenAI 兼容客户端（chat / JSON / embedding）
-│   │       ├── parser.py        PDF/DOCX 解析与切片
+│   │       ├── llm.py           OpenAI 兼容客户端（chat / JSON / embed / 视觉）
+│   │       ├── parser.py        PDF/DOCX 解析、逐页 OCR 判定、切片
+│   │       ├── ocr/             扫描件识别（paddle 本地 / vlm 视觉模型，可插拔）
 │   │       ├── extractor.py     招标文件结构化抽取（规则预扫描 + LLM）
 │   │       ├── knowledge.py     知识库入库与向量检索
 │   │       ├── outline.py       目录规划
@@ -82,9 +87,10 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 │   │       ├── compliance.py    星号项响应核查
 │   │       └── exporter.py      Word 渲染
 │   ├── scripts/
-│   │   ├── mock_llm.py          Mock 模型服务（联调用）
-│   │   └── smoke_test.py        端到端冒烟测试
+│   │   ├── mock_llm.py          Mock 模型服务（含视觉请求，联调用）
+│   │   └── smoke_test.py        端到端冒烟测试（含扫描件用例）
 │   ├── requirements.txt
+│   ├── requirements-ocr.txt     可选：本地 OCR 依赖
 │   └── .env.example
 ├── frontend/                    原生 JS 单页界面（无构建步骤）
 ├── docs/
@@ -98,7 +104,8 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/system/health?probe_model=true` | 健康检查，探测模型服务 |
+| GET | `/api/system/health?probe_model=true` | 健康检查，探测模型服务与 OCR 能力 |
+| GET | `/api/system/ocr` | 查看当前生效的 OCR 提供方 |
 | POST | `/api/knowledge/documents` | 上传知识库文档（multipart） |
 | GET | `/api/knowledge/documents` | 文档列表 |
 | POST | `/api/knowledge/search` | 语义检索 |
@@ -114,7 +121,7 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 
 完整定义见 `/docs`（Swagger UI）。
 
-## 设计上必须知道的三件事
+## 设计上必须知道的四件事
 
 1. **AI 不编造事实**。资质编号、证书有效期、合同金额、业绩数据一律要求来自知识库素材，
    缺失时输出 `【待补充：xxx】` 占位。导出前用 `/api/projects/{id}/pending-placeholders` 统计剩余占位数，必须清零。
@@ -122,6 +129,8 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
    尤其是星号项与格式、密封、签章要求。
 3. **导出件必须人工排版终审**。系统保证结构、标题层级、目录域可用，但字体微调、签章位置、
    装订顺序仍需按招标文件逐项核对。
+4. **OCR 缺口会被显式告警，不能忽略**。扫描页识别失败时，招标详情页会出现橙色「识别提示」横幅，
+   列出具体页码。这些页里可能就藏着星号项，务必对照原件人工补看。
 
 ## 文档
 
