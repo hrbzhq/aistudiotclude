@@ -20,7 +20,7 @@ from ..schemas import (
     SectionUpdate,
     TenderExtraction,
 )
-from ..services import compliance, exporter, extractor, generator, outline, llm
+from ..services import compliance, exporter, extractor, generator, history, outline, llm
 
 router = APIRouter(prefix="/api", tags=["标书项目"])
 
@@ -100,23 +100,11 @@ def build_outline(project_id: int, extra_note: str = "", db: Session = Depends(g
     except llm.LLMError as exc:
         raise HTTPException(502, f"目录生成失败: {exc}") from exc
 
-    # 重建目录会丢弃旧章节内容，这里显式清空，避免残留串位
-    for old in list(project.sections):
-        db.delete(old)
-    db.flush()
+    # 先整体存档：新目录可能删掉一些章节，那些章节的正文只存在于快照里
+    history.snapshot_project(db, project, reason="重建目录前的自动存档")
 
-    for item in sections:
-        db.add(
-            BidSection(
-                project_id=project.id,
-                seq=item["seq"],
-                level=item["level"],
-                title=item["title"],
-                intent=item["intent"],
-                requirement_refs=item["requirement_refs"],
-                status="empty",
-            )
-        )
+    # 按标题复用章节：标题没变的章节保留已写正文与历史版本，只调整结构
+    history.apply_sections(db, project, sections, preserve_content=True)
 
     project.status = "outlined"
     db.commit()
@@ -137,16 +125,21 @@ def update_section(
     if section is None:
         raise HTTPException(404, "章节不存在")
 
+    changed = False
     if payload.title is not None:
         section.title = payload.title
     if payload.intent is not None:
         section.intent = payload.intent
     if payload.content is not None:
+        # 只有正文真的变了才产生版本，避免前端反复保存刷出一堆空版本
+        changed = payload.content != (section.content or "")
         section.content = payload.content
         section.word_count = len(payload.content)
         section.status = "ready" if payload.content.strip() else "empty"
 
     db.commit()
+    if changed:
+        history.snapshot_section(db, section, source="manual")
     db.refresh(section)
     return SectionOut.model_validate(section)
 
@@ -195,6 +188,10 @@ def generate_section(
     section.status = "ready"
     section.error = ""
     db.commit()
+    # 生成会覆盖原内容，先存一版再返回，保证「新的不如旧的」时能退回
+    history.snapshot_section(
+        db, section, source="generate", instruction=payload.extra_instruction or ""
+    )
     db.refresh(section)
     return SectionOut.model_validate(section)
 
@@ -222,6 +219,7 @@ def rewrite_section(
     section.word_count = len(content)
     section.status = "ready"
     db.commit()
+    history.snapshot_section(db, section, source="rewrite", instruction=payload.instruction)
     db.refresh(section)
     return SectionOut.model_validate(section)
 

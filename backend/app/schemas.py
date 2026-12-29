@@ -163,3 +163,30 @@ class ComplianceReport(BaseModel):
     partial: int = 0
     missing: int = 0
     items: list[ComplianceItemOut] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------
+# 版本历史
+# --------------------------------------------------------------------------
+class SectionVersionOut(BaseModel):
+    id: int
+    version_no: int
+    title: str = ""
+    word_count: int = 0
+    source: str = "manual"
+    instruction: str = ""
+    created_at: datetime | None = None
+    # 列表只带正文摘要，完整正文走单独接口
+    preview: str = ""
+
+
+class ProjectSnapshotOut(BaseModel):
+    id: int
+    project_id: int
+    reason: str = ""
+    section_count: int = 0
+    filled_count: int = 0
+    word_count: int = 0
+    created_at: datetime | None = None
+
+    model_config = {"from_attributes": True}

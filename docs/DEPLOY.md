@@ -195,6 +195,15 @@ systemctl daemon-reload && systemctl enable --now bid-agent
 |------|------|------|
 | `SECTION_DEFAULT_WORDS` | `900` | 单章目标字数。技术方案章节可单独在界面上调大 |
 
+### 版本历史相关
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `SECTION_VERSION_LIMIT` | `30` | 每章保留的最近版本数，超出删除最旧的。正文是纯文本，反复改写多的项目建议调到 50 |
+
+`ProjectSnapshot`（标书整体快照）目前不设上限，重建目录前与恢复前会自动生成，
+建议每季度清理一次 `project_snapshots` 表中过老的记录。
+
 ### OCR 相关
 
 | 变量 | 默认 | 说明 |

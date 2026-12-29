@@ -29,14 +29,15 @@
 │   ├── main.py          FastAPI 入口（lifespan 建表、挂路由、托管前端）
 │   ├── config.py        全部配置（pydantic-settings，环境变量覆盖）
 │   ├── db.py            引擎、会话工厂、Base、init_db
-│   ├── models.py        ORM 模型（6 张表）
+│   ├── models.py        ORM 模型（8 张表）
 │   ├── schemas.py       Pydantic 出入参与抽取结果 Schema
 │   ├── jobs.py          后台作业（独立 DB 会话）
-│   ├── api/             HTTP 路由层（含 template.py 导出模板）
+│   ├── api/             HTTP 路由层（含 template.py 导出模板、history.py 版本历史）
 │   └── services/        领域服务层
 │       ├── ocr/         扫描件识别（paddle / vlm 可插拔）
 │       ├── exporter.py  正文渲染
-│       └── template.py  导出模板：内置生成、上传校验、两阶段渲染
+│       ├── template.py  导出模板：内置生成、上传校验、两阶段渲染
+│       └── history.py   章节版本历史与标书快照
 ├── backend/scripts/
 │   ├── mock_llm.py      Mock 模型服务（无 GPU 也能联调）
 │   └── smoke_test.py    端到端冒烟测试
@@ -70,6 +71,9 @@ Tender ──1:N──> BidProject ──1:N──> BidSection
 | [Tender](file:///workspace/backend/app/models.py#L56-L77) | L56 | `raw_text`、`extracted_json`（结构化抽取结果）、`parse_status` |
 | [BidProject](file:///workspace/backend/app/models.py#L79-L96) | L79 | `tender_id`、`compliance_json`（最近一次校验报告）、`status` |
 | [BidSection](file:///workspace/backend/app/models.py#L98-L115) | L98 | `level`、**`requirement_refs`**、`intent`、`content`、`status` |
+| [ExportTemplate](file:///workspace/backend/app/models.py#L126-L138) | L126 | 企业导出模板，`unknown_vars` 记录扫描到的未定义变量 |
+| [SectionVersion](file:///workspace/backend/app/models.py#L141-L161) | L141 | 章节版本：`version_no`、`content`、`source`、`instruction` |
+| [ProjectSnapshot](file:///workspace/backend/app/models.py#L165-L184) | L165 | 整本标书快照：`payload`（章节 JSON）、`reason`、统计字段 |
 
 ### 关键设计：`requirement_refs`
 
@@ -237,6 +241,28 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 在新版 Python 上容易装不上或直接崩。两阶段渲染既绕开这个依赖，也让正文样式完全可控。
 细节与踩坑记录见 [ARCHITECTURE.md](file:///workspace/docs/ARCHITECTURE.md#6-模板化导出exporterpy--templatepy)。
 
+### 4.11 版本历史 [history.py](file:///workspace/backend/app/services/history.py)
+
+两条防线：章节版本（精细）+ 整本快照（兜底）。
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [snapshot_section()](file:///workspace/backend/app/services/history.py#L29-L68) | L29 | 追加章节版本；内容为空则不存（空版本无回滚价值） |
+| [_prune()](file:///workspace/backend/app/services/history.py#L71-L91) | L71 | 只保留最近 `SECTION_VERSION_LIMIT` 个版本 |
+| [list_versions()](file:///workspace/backend/app/services/history.py#L94-L101) | L94 | 按版本号倒序列出 |
+| [restore_section_version()](file:///workspace/backend/app/services/history.py#L104-L121) | L104 | 回滚正文，**回滚本身也留一条记录**，可再撤销 |
+| [snapshot_project()](file:///workspace/backend/app/services/history.py#L124-L158) | L124 | 整本存档；全空章节时跳过 |
+| [apply_sections()](file:///workspace/backend/app/services/history.py#L171-L225) | L171 | **按标题原地复用章节**，避免 id 变化级联删掉历史版本 |
+| [restore_project_snapshot()](file:///workspace/backend/app/services/history.py#L228-L243) | L228 | 恢复前先自动存档，避免「恢复错了」不可逆 |
+
+**核心陷阱**：最初「重建目录」和「恢复快照」都是先删全部章节再新建，
+章节 id 一变，`SectionVersion` 的 `cascade="all, delete-orphan"` 就把历史版本全删了 ——
+保护内容的功能反过来成了删数据的元凶。`apply_sections()` 按标题复用章节解决这个问题，
+副产品是「重建目录时标题未变的章节会保留正文」。
+
+快照点分布：`generate` / `rewrite` / `manual` / `rollback` 四个来源，
+分别在 [api/project.py](file:///workspace/backend/app/api/project.py) 的三个写端点与 [jobs.py](file:///workspace/backend/app/jobs.py) 的批量生成作业里触发。
+
 ---
 
 ## 五、API 层
@@ -249,6 +275,7 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 | [knowledge.py](file:///workspace/backend/app/api/knowledge.py) | `/api/knowledge` | `POST /documents`、`GET /documents`、`POST /search`、`GET /stats` |
 | [tender.py](file:///workspace/backend/app/api/tender.py) | `/api/tenders` | `POST ""`、`GET /{id}`、`POST /{id}/reparse` |
 | [template.py](file:///workspace/backend/app/api/template.py) | `/api/templates` | `GET ""`、`POST ""`、`GET /variables`、`POST /{id}/preview` |
+| [history.py](file:///workspace/backend/app/api/history.py) | `/api` | `/sections/{id}/versions`、`.../restore`、`/projects/{id}/snapshots` |
 | [project.py](file:///workspace/backend/app/api/project.py) | `/api` | `/projects`、`/projects/{id}/outline`、`/sections/{id}/generate`、`/projects/{id}/export` 等 |
 
 几个值得注意的端点实现：
@@ -298,7 +325,8 @@ main.py
                           ├─ generator.py ───────> llm.py, knowledge.py
                           ├─ compliance.py ──────> llm.py
                           ├─ exporter.py ────────> template.py（正文交给模板渲染）
-                          └─ template.py ────────> docxtpl / python-docx
+                          ├─ template.py ────────> docxtpl / python-docx
+                          └─ history.py ─────────> models（章节版本 / 项目快照）
 ```
 
 依赖规则：
@@ -388,6 +416,7 @@ docker compose up -d --build
 | 模型 | `LLM_BASE_URL`、`LLM_MODEL`、`LLM_EMBED_MODEL`、`LLM_TIMEOUT`、`LLM_MAX_TOKENS`、`LLM_CONTEXT_CHARS` |
 | 检索 | `CHUNK_SIZE`、`CHUNK_OVERLAP`、`RETRIEVAL_TOP_K`、`RETRIEVAL_MIN_SCORE` |
 | 生成 | `SECTION_DEFAULT_WORDS` |
+| 版本 | `SECTION_VERSION_LIMIT`（每章保留的最近版本数） |
 | OCR | `OCR_PROVIDER`、`OCR_MIN_CHARS_PER_PAGE`、`OCR_DPI`、`OCR_MAX_PAGES`、`OCR_VLM_MODEL` |
 | 服务 | `HOST`、`PORT`、`DATA_DIR` |
 
@@ -409,4 +438,5 @@ docker compose up -d --build
 7. [compliance.py](file:///workspace/backend/app/services/compliance.py) — 怎么检查漏项
 8. [exporter.py](file:///workspace/backend/app/services/exporter.py) — 正文怎么渲染成 Word
 9. [template.py](file:///workspace/backend/app/services/template.py) — 企业模板怎么接管外壳（两阶段渲染）
-10. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程
+10. [history.py](file:///workspace/backend/app/services/history.py) — 内容怎么做到不会丢（版本 + 快照）
+11. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程

@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import knowledge, project, system, tender, template
+from .api import history, knowledge, project, system, tender, template
 from .config import ensure_dirs, settings
 from .db import init_db
 from .services.template import ensure_default_template
@@ -54,6 +54,7 @@ app.include_router(system.router)
 app.include_router(knowledge.router)
 app.include_router(tender.router)
 app.include_router(template.router)
+app.include_router(history.router)
 app.include_router(project.router)
 
 if FRONTEND_DIR.exists():

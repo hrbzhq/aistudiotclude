@@ -20,6 +20,7 @@
 | AI 改写 | 按指令重写章节（更简洁 / 强化技术细节 / 贴合评分点） |
 | 合规校验 | 逐条核查星号项是否被响应，输出 **已响应 / 部分响应 / 未响应** 三态报告 |
 | 模板化导出 | 上传企业自有 Word 模板，在 `{{ content }}` 位置注入正文；封面、页眉页脚、固定格式页由模板决定 |
+| 版本历史 | 每次生成/改写/手工保存自动存版本，可预览与回滚；重建目录前自动存档整本标书 |
 | 企业知识库 | 资质证书、业绩合同、技术方案入库并向量化，支持语义检索 |
 
 ## 快速开始
@@ -85,6 +86,7 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 │   │       ├── outline.py       目录规划
 │   │       ├── generator.py     章节生成与改写
 │   │       ├── compliance.py    星号项响应核查
+│   │       ├── history.py       章节版本历史与标书快照
 │   │       ├── exporter.py      正文渲染（标题层级 + 公文版式）
 │   │       └── template.py      导出模板：内置模板生成、上传校验、两阶段渲染
 │   ├── scripts/
@@ -121,6 +123,10 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 | GET | `/api/templates` | 导出模板列表（含内置默认模板） |
 | POST | `/api/templates` | 上传企业自有模板（校验 `{{ content }}` 锚点） |
 | GET | `/api/templates/variables` | 模板可用变量清单 |
+| GET | `/api/sections/{id}/versions` | 章节历史版本列表 |
+| POST | `/api/sections/{id}/versions/{vid}/restore` | 回滚到指定版本 |
+| GET | `/api/projects/{id}/snapshots` | 标书整体快照列表 |
+| POST | `/api/projects/{id}/snapshots/{sid}/restore` | 从快照恢复整本标书 |
 | POST | `/api/projects/{id}/export` | 导出 Word（`template_id` 选模板） |
 
 完整定义见 `/docs`（Swagger UI）。
@@ -149,6 +155,15 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 用 `{{ by_title["1.1 投标函"] }}`。
 
 > 上传时会自动校验：缺少 `{{ content }}` 的模板会被拒绝，拼错的变量名会在界面上提示出来。
+
+## 内容不会丢
+
+两条防线，覆盖所有会改内容的路径：
+
+- **章节版本**：AI 生成、AI 改写、手工保存、回滚，每次都会追加一条版本记录。
+  编辑器里点「历史版本」可预览任意版本并一键回滚，默认保留最近 30 个。
+- **标书快照**：点「标书快照」可手动存档；更重要的是**重建目录前会自动存档整本标书**。
+  重建目录时标题未变的章节会保留原有正文与历史版本，被移除的章节则存在快照里可整本恢复。
 
 ## 文档
 

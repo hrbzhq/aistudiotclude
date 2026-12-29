@@ -318,6 +318,62 @@ def main() -> int:
         out.write_bytes(resp.content)
         print(f"   OK，{label} → {out.name} ({len(resp.content)} bytes)")
 
+    print("11) 版本历史")
+    detail = client.get(f"/api/projects/{project_id}").json()
+    first = detail["sections"][0]
+    section_id = first["id"]
+    generated_words = first["word_count"]
+
+    versions = client.get(f"/api/sections/{section_id}/versions").json()
+    if not versions:
+        print("   异常：批量生成后没有历史版本")
+        return 1
+    print(f"   OK，生成后首章版本数 {len(versions)}（最新 v{versions[0]['version_no']}）")
+
+    # 手工编辑制造新版本
+    edited = "手工改写的测试内容。\n\n第二段：用于验证版本历史。"
+    resp = client.patch(f"/api/sections/{section_id}", json={"content": edited})
+    resp.raise_for_status()
+    after_edit = client.get(f"/api/sections/{section_id}/versions").json()
+    if len(after_edit) <= len(versions):
+        print("   异常：手工编辑未产生新版本")
+        return 1
+    print(f"   OK，手工编辑后版本数 {len(after_edit)}")
+
+    # 回滚到最早的生成版本
+    oldest = after_edit[-1]
+    resp = client.post(f"/api/sections/{section_id}/versions/{oldest['id']}/restore")
+    resp.raise_for_status()
+    restored = resp.json()
+    print(f"   OK，回滚到 v{oldest['version_no']}，当前 {restored['word_count']} 字")
+    if restored["word_count"] != generated_words:
+        print(f"   警告：回滚后字数 {restored['word_count']} 与原始 {generated_words} 不一致")
+
+    # 重建目录应先自动存档；标题未变的章节要保留正文与历史版本
+    resp = client.post(f"/api/projects/{project_id}/outline")
+    resp.raise_for_status()
+    after_outline = client.get(f"/api/projects/{project_id}").json()
+    kept = [s for s in after_outline["sections"] if s["content"].strip()]
+    print(f"   OK，重建目录后保留 {len(kept)}/{len(after_outline['sections'])} 章内容")
+
+    kept_versions = client.get(f"/api/sections/{after_outline['sections'][0]['id']}/versions").json()
+    if kept and not kept_versions:
+        print("   异常：章节被复用但历史版本丢失")
+        return 1
+    print(f"   OK，复用章节的历史版本仍为 {len(kept_versions)} 个")
+
+    snaps = client.get(f"/api/projects/{project_id}/snapshots").json()
+    if not snaps:
+        print("   异常：重建目录前没有自动存档")
+        return 1
+    print(f"   OK，重建目录前已自动存档（快照 #{snaps[0]['id']}，{snaps[0]['filled_count']} 章有内容）")
+
+    # 从快照整体恢复
+    resp = client.post(f"/api/projects/{project_id}/snapshots/{snaps[0]['id']}/restore")
+    resp.raise_for_status()
+    recovered = resp.json()
+    print(f"   OK，整本恢复 {recovered['section_count']} 个章节")
+
     print("\n全部通过。")
     return 0
 

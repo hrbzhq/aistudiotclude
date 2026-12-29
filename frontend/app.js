@@ -390,7 +390,9 @@ function selectSection(id) {
 
 $("#btn-outline").addEventListener("click", async (e) => {
   if (!state.projectId) return;
-  if (state.sections.length && !confirm("重新生成目录会清空现有章节内容，确认继续？")) return;
+  if (state.sections.length && !confirm(
+    "重新生成目录会调整章节结构。\n标题未变的章节会保留已写内容，被移除的章节会存入标书快照。\n确认继续？",
+  )) return;
   await withBusy(e.target, async () => {
     try {
       const project = await api(`/api/projects/${state.projectId}/outline`, { method: "POST" });
@@ -631,6 +633,144 @@ $("#btn-export").addEventListener("click", async (e) => {
     }
   });
 });
+
+/* ---------------- 版本历史 ---------------- */
+const SOURCE_LABEL = {
+  generate: "AI 生成",
+  rewrite: "AI 改写",
+  manual: "手工编辑",
+  rollback: "回滚",
+};
+
+function fmtTime(value) {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+$("#btn-history").addEventListener("click", async () => {
+  if (!state.sectionId) return toast("请先选择章节", true);
+  const panel = $("#history-panel");
+  if (!panel.classList.contains("hidden")) {
+    panel.classList.add("hidden");
+    return;
+  }
+  await loadVersions(state.sectionId);
+  panel.classList.remove("hidden");
+});
+
+$("#btn-close-history").addEventListener("click", () => {
+  $("#history-panel").classList.add("hidden");
+});
+
+async function loadVersions(sectionId) {
+  try {
+    const versions = await api(`/api/sections/${sectionId}/versions`);
+    $("#history-hint").textContent = versions.length
+      ? `保留最近 ${versions.length} 个版本（可在列表里预览与回滚）`
+      : "还没有历史版本。生成、改写或保存后会自动记录";
+
+    $("#history-list").innerHTML = versions.length
+      ? versions.map((v) => `<div class="history-row">
+          <span class="vno">v${v.version_no}</span>
+          <span class="meta">${esc(SOURCE_LABEL[v.source] || v.source)} · ${fmtTime(v.created_at)} · ${v.word_count} 字
+            ${v.instruction ? ` · ${esc(v.instruction.slice(0, 40))}` : ""}</span>
+          <button data-view-version="${v.id}">预览</button>
+          <button data-restore-version="${v.id}">回滚</button>
+        </div>`).join("")
+      : `<div class="hint">暂无历史版本</div>`;
+
+    $$("[data-view-version]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          const detail = await api(`/api/sections/${sectionId}/versions/${btn.dataset.viewVersion}`);
+          $("#section-content").value = detail.content;
+          $("#history-hint").textContent = `正在预览 v${detail.version_no}（尚未保存，点「回滚」才会生效）`;
+        } catch (err) {
+          toast(`读取版本失败：${err.message}`, true);
+        }
+      });
+    });
+
+    $$("[data-restore-version]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!confirm("用这个版本覆盖当前正文？当前正文会先存为新版本。")) return;
+        try {
+          const result = await api(
+            `/api/sections/${sectionId}/versions/${btn.dataset.restoreVersion}/restore`,
+            { method: "POST" },
+          );
+          $("#section-content").value = result.content;
+          const idx = state.sections.findIndex((s) => s.id === sectionId);
+          if (idx >= 0) {
+            state.sections[idx].content = result.content;
+            state.sections[idx].word_count = result.word_count;
+            state.sections[idx].status = "ready";
+          }
+          renderOutline();
+          await loadVersions(sectionId);
+          toast(`已回滚，当前 ${result.word_count} 字`);
+        } catch (err) {
+          toast(`回滚失败：${err.message}`, true);
+        }
+      });
+    });
+  } catch (err) {
+    toast(`加载历史版本失败：${err.message}`, true);
+  }
+}
+
+/* ---------------- 标书整体快照 ---------------- */
+$("#btn-snapshots").addEventListener("click", async () => {
+  if (!state.projectId) return toast("请先打开标书项目", true);
+  const panel = $("#snapshot-panel");
+  if (!panel.classList.contains("hidden")) {
+    panel.classList.add("hidden");
+    return;
+  }
+  await loadSnapshots();
+  panel.classList.remove("hidden");
+});
+
+$("#btn-close-snapshots").addEventListener("click", () => {
+  $("#snapshot-panel").classList.add("hidden");
+});
+
+async function loadSnapshots() {
+  try {
+    const snaps = await api(`/api/projects/${state.projectId}/snapshots`);
+    $("#snapshot-count").textContent = String(snaps.length);
+    $("#snapshot-list").innerHTML = snaps.length
+      ? snaps.map((s) => `<div class="history-row">
+          <span class="vno">#${s.id}</span>
+          <span class="meta">${esc(s.reason || "存档")} · ${fmtTime(s.created_at)} ·
+            ${s.filled_count}/${s.section_count} 章有内容 · ${s.word_count} 字</span>
+          <button data-restore-snapshot="${s.id}">恢复</button>
+        </div>`).join("")
+      : `<div class="hint">还没有快照。重建目录前会自动存档，也可手动存档。</div>`;
+
+    $$("[data-restore-snapshot]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!confirm("用该快照覆盖当前标书？当前内容会先自动存档。")) return;
+        try {
+          const result = await api(
+            `/api/projects/${state.projectId}/snapshots/${btn.dataset.restoreSnapshot}/restore`,
+            { method: "POST" },
+          );
+          toast(`已恢复 ${result.section_count} 个章节`);
+          await openProject(state.projectId);
+          await loadSnapshots();
+        } catch (err) {
+          toast(`恢复失败：${err.message}`, true);
+        }
+      });
+    });
+  } catch (err) {
+    toast(`加载快照失败：${err.message}`, true);
+  }
+}
 
 /* ---------------- 启动 ---------------- */
 checkHealth();

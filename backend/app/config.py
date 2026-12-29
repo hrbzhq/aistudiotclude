@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     # ---------- 生成 ----------
     section_default_words: int = 900
 
+    # ---------- 版本历史 ----------
+    # 每个章节保留的最近版本数，超出后删除最旧的
+    section_version_limit: int = 30
+
     # ---------- OCR（扫描件识别）----------
     # auto: 优先 PaddleOCR，不可用则回退内网视觉模型；也可显式指定 paddle / vlm
     # none: 关闭 OCR，扫描页会被记为识别缺口并在接口里告警

@@ -95,6 +95,7 @@ class BidProject(Base):
     sections: Mapped[list["BidSection"]] = relationship(
         back_populates="project", cascade="all, delete-orphan", order_by="BidSection.seq"
     )
+    snapshots: Mapped[list["ProjectSnapshot"]] = relationship(cascade="all, delete-orphan")
 
 
 class BidSection(Base):
@@ -119,6 +120,7 @@ class BidSection(Base):
     error: Mapped[str] = mapped_column(Text, default="")
 
     project: Mapped[BidProject] = relationship(back_populates="sections")
+    versions: Mapped[list["SectionVersion"]] = relationship(cascade="all, delete-orphan")
 
 
 class ExportTemplate(Base):
@@ -133,4 +135,50 @@ class ExportTemplate(Base):
     # 模板里扫描到的未知变量（JSON 数组字符串），用于提示作者
     unknown_vars: Mapped[str] = mapped_column(Text, default="[]")
     has_body: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class SectionVersion(Base):
+    """章节内容版本快照。
+
+    每次内容发生变化（AI 生成 / AI 改写 / 手工保存 / 回滚）都追加一条，
+    保证「重写不如上一版」时随时能退回去。
+    """
+
+    __tablename__ = "section_versions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    section_id: Mapped[int] = mapped_column(
+        ForeignKey("bid_sections.id", ondelete="CASCADE"), index=True
+    )
+    version_no: Mapped[int] = mapped_column(Integer, default=1)
+    title: Mapped[str] = mapped_column(String(512), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    word_count: Mapped[int] = mapped_column(Integer, default=0)
+    # generate / rewrite / manual / rollback
+    source: Mapped[str] = mapped_column(String(16), default="manual", index=True)
+    # 改写指令或生成时的额外要求，便于追溯「这一版为什么长这样」
+    instruction: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class ProjectSnapshot(Base):
+    """整本标书快照。
+
+    重建目录会删除全部章节，这是唯一可能误删大量已写内容的操作，
+    所以在删除前整体存一份，支持整本恢复。
+    """
+
+    __tablename__ = "project_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("bid_projects.id", ondelete="CASCADE"), index=True
+    )
+    reason: Mapped[str] = mapped_column(String(128), default="")
+    # [{seq, level, title, intent, requirement_refs, content, word_count, status}, ...]
+    payload: Mapped[str] = mapped_column(Text, default="[]")
+    section_count: Mapped[int] = mapped_column(Integer, default=0)
+    filled_count: Mapped[int] = mapped_column(Integer, default=0)
+    word_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

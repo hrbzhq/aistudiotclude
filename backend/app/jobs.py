@@ -11,7 +11,7 @@ import logging
 
 from .db import SessionLocal
 from .models import BidProject, BidSection, KnowledgeDoc, Tender
-from .services import compliance, extractor, generator, knowledge, parser
+from .services import compliance, extractor, generator, history, knowledge, parser
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +92,7 @@ def generate_all_job(project_id: int, words: int | None = None) -> None:
                 section.status = "ready"
                 section.error = ""
                 db.commit()
+                history.snapshot_section(db, section, source="generate")
             except Exception as exc:
                 db.rollback()
                 fresh = db.get(BidSection, section.id)
