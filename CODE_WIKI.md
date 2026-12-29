@@ -43,7 +43,7 @@
 │       └── history.py   章节版本历史与标书快照
 ├── backend/scripts/
 │   ├── mock_llm.py      Mock 模型服务（无 GPU 也能联调，返回写死数据）
-│   ├── sim_llm.py       模拟 26B 级离线模型（读输入文本后按能力上限抽取，用于预演验收）
+│   ├── sim_llm.py       模拟 gemma-4-26b-a4b-it（读输入文本后按该型号档位抽取，用于预演验收）
 │   └── smoke_test.py    端到端冒烟测试
 ├── frontend/            单页界面
 ├── docs/                架构与部署文档

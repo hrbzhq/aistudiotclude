@@ -102,7 +102,7 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 │   │       └── template.py      导出模板：内置模板生成、上传校验、两阶段渲染
 │   ├── scripts/
 │   │   ├── mock_llm.py          Mock 模型服务（含视觉请求，联调用）
-│   │   ├── sim_llm.py           模拟 26B 级离线模型（预演验收，按短板仿真）
+│   │   ├── sim_llm.py           模拟 gemma-4-26b-a4b-it（预演验收，按型号档位仿真）
 │   │   └── smoke_test.py        端到端冒烟测试（含扫描件用例）
 │   ├── requirements.txt
 │   ├── requirements-ocr.txt     可选：本地 OCR 依赖

@@ -337,17 +337,19 @@ curl -X POST "http://localhost:8080/api/projects/1/export?bidder_name=测试公�
 
 ### 6.1 没有 GPU 时先预演一遍
 
-正式验收前，可以用 [sim_llm.py](file:///workspace/backend/scripts/sim_llm.py) 模拟一个
-26B 级离线模型，把整套判定流程跑通（它真的读原文再抽取，只是能力被限制在一个典型小模型的水平）：
+正式验收前，可以用 [sim_llm.py](file:///workspace/backend/scripts/sim_llm.py) 模拟
+`gemma-4-26b-a4b-it`（26B MoE / 约 3.8B 激活 / 256K 上下文 / 多模态），
+把整套判定流程跑通（它真的读原文再抽取，只是按该型号的能力档位做仿真）：
 
 ```bash
 # 终端 A：模拟模型（OCR 用样本02 的文本层按页回放，模拟视觉转写）
-python backend/scripts/sim_llm.py --port 9013 --model gemma-4-26b-it \
+python backend/scripts/sim_llm.py --port 9013 --model gemma-4-26b-a4b-it \
   --ocr-source acceptance/data/tender/样本02_电子版_跨页星号项.pdf
 
-# 终端 B：独立实例，避免污染正式库
-cd backend && DATA_DIR=data_sim LLM_BASE_URL=http://127.0.0.1:9013/v1 \
-  LLM_MODEL=gemma-4-26b-it LLM_EMBED_MODEL=bge-m3 ADMIN_INITIAL_PASSWORD='Sim@123456' \
+# 终端 B：独立实例，避免污染正式库；上下文按 256K 放大，等同于整本一次送入
+cd backend && DATA_DIR=data_sim2 LLM_BASE_URL=http://127.0.0.1:9013/v1 \
+  LLM_MODEL=gemma-4-26b-a4b-it LLM_EMBED_MODEL=bge-m3 LLM_CONTEXT_CHARS=120000 \
+  ADMIN_INITIAL_PASSWORD='Sim@123456' \
   ../.venv/bin/python -m uvicorn app.main:app --port 8098
 
 # 终端 C：按验收标准判定（不设 --mode pipeline）
@@ -356,8 +358,12 @@ python acceptance/scripts/run_acceptance.py --mode acceptance \
 ```
 
 **它的价值**：证明判定链路真的会抓到「陷阱型漏检」和「编造事实」，并给出 V2 一票否决。
-**它的局限**：召回率是按预设短板算出来的仿真值，**不是 gemma 的真实表现**。
+**它的局限**：召回率是按预设档位算出来的仿真值，**不是 gemma 的真实表现**。
 真机部署后必须用真实模型重跑，结论以真机那一轮为准。
+
+> 真机要求：26B 权重 BF16 约 52 GB，4-bit 量化约 16~18 GB，
+> 即单卡 ≥24 GB 显存可跑量化版。`ollama pull gemma4:26b-a4b` 或
+> `vllm serve google/gemma-4-26b-a4b-it`，然后把 `LLM_BASE_URL` 指过去即可，代码不用改。
 
 ---
 

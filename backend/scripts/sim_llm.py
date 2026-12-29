@@ -1,26 +1,34 @@
-"""模拟「本地 gemma-4-26b-it 离线模型」的 OpenAI 兼容服务。
+"""模拟「本地 Gemma 4 26B-A4B-IT」的 OpenAI 兼容服务。
+
+对应真实型号：google/gemma-4-26b-a4b-it
+  - 26B 总参数的 MoE，每 token 激活约 3.8B
+  - 256K 上下文，原生多模态（文本 + 图像）
+  - 2026-03-31 发布
 
 与 mock_llm.py 的区别：
 mock_llm 返回写死的假数据，只能验证链路通不通；
-本服务**真的读输入文本**，再按一个 26B 级模型的能力上限做抽取与写作，
+本服务**真的读输入文本**，再按该型号的能力档位做抽取与写作，
 因此跑出来的召回率、误报、编造数量是**有解释力的仿真值**，
 可以用来预演《真实文件验收测试方案》的判定过程。
 
-刻意模拟的 26B 级典型短板（每条都对应一种真实陷阱）：
-1. 只认「视觉标记明显 + 单行 + 否决结论在句末」的条款
-   → 表格单元格、跨页断句、长段落中段、以「并确保」开头的残句会漏
-2. 「废标条款」章节被视为通用法律表述，不纳入星号项
-3. 资质只抽许可证照类，ISO 体系认证、财务报告被并到别处而丢失
-4. 评分表只抓住分值较高（≥10 分）的行，低分行对齐错位丢失
+按 26B-A4B 的规格设定的能力档位（不是通用水桶假设）：
+1. 256K 上下文 → 整个招标文件一次送进去也放得下，
+   长段落里的隐含条款、废标章节里的否决条款**能读到**，不再漏
+2. 仍然会漏的是**文本表示**带来的问题，与模型大小无关：
+   - PDF 表格被展平成单列，行列对应关系丢失 → 表格里的 ★ 条款漏
+   - 跨页断句：条件句与结论句被换行切开 → 跨页项漏
+3. 资质能抽到许可证照与体系认证，只有非证书类（财务报告）归到别处
+4. 评分表：DOCX（保留 Markdown 表格）能全对；
+   PDF 展平后只抓住分值较高（≥10 分）的行
 5. 写正文时会「顺手」补出素材里没有的合同金额、证书编号、日期
-   —— 这是真实模型的第一号风险，也正是验收里 V1 一票否决项
+   —— 真实模型的第一号风险，正是验收的 V1 一票否决项
 
-注意：这是**行为仿真**，不是 gemma 的真实权重。真实模型的表现必须用
-真机部署后重跑 --mode acceptance 才有意义。
+注意：这是**行为仿真**，不是真实权重。真实表现必须用真机重跑
+--mode acceptance 才有意义（部署方式见 docs/ACCEPTANCE_TEST.md 6.1）。
 
 启动：
     python backend/scripts/sim_llm.py --port 9013 \
-        --model gemma-4-26b-it \
+        --model gemma-4-26b-a4b-it \
         --ocr-source acceptance/data/tender/样本02_电子版_跨页星号项.pdf
 
 然后把应用的 LLM_BASE_URL 指向 http://127.0.0.1:9013/v1。
@@ -59,7 +67,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    model: str = "gemma-4-26b-it"
+    model: str = "gemma-4-26b-a4b-it"
     messages: list[ChatMessage]
     temperature: float | None = 0.3
     max_tokens: int | None = None
@@ -143,7 +151,17 @@ def _paragraphs(text: str) -> list[dict]:
             flush()
             heading = matched.group(1).strip()
             continue
+        # Markdown 表格行各自独立，不与后面的正文拼成一段
+        if line.startswith("|"):
+            flush()
+            paras.append({"text": line, "breaks": [], "heading": heading})
+            continue
         if not buf:
+            buf = [line]
+            continue
+        # 上一行是表格里的纯数字单元格 → 表格结束，下一行重新起段
+        if re.fullmatch(r"\d+(?:\.\d+)?", buf[-1]):
+            flush()
             buf = [line]
             continue
         # 上一行未以句末标点结尾 → 视为折行/跨页，继续拼接
@@ -178,34 +196,27 @@ def _reject_pos(text: str) -> tuple[int, int] | None:
 
 
 def _why_missed(para: dict) -> str | None:
-    """26B 级模型会漏掉的情形，返回漏检原因（用于调试日志）。"""
+    """26B-A4B 档位下仍会漏的情形，返回漏检原因（用于调试日志）。
+
+    该型号上下文足够（256K），长段落、废标章节都能读到，因此不再作为漏检理由；
+    剩下的两类失败都来自**文本表示**，与模型能力无关。
+    """
     text = para["text"]
 
-    # 1) 表格：Markdown 行或 PDF 展平后的单元格，模型只当排版噪音
+    # 1) 表格：Markdown 行或 PDF 展平后的单元格，行列对应关系已丢失
     if text.count("|") >= 2:
         return "表格单元格"
 
-    # 2) 废标条款章节：被当成通用法律表述
-    if "废标" in para.get("heading", "") or "否决" in para.get("heading", ""):
-        return "废标章节"
-
-    # 3) 跨行/跨页：结论句与条件句被换行隔开
+    # 2) 跨行/跨页：结论句与条件句被换行隔开
     for pos in para["breaks"]:
         before, after = text[:pos], text[pos:]
         if before and before[-1] in "，；、":
             if _reject_pos(before) is None and _reject_pos(after) is not None:
                 return "跨页断裂"
 
-    # 4) 残句：以「并确保…」开头，缺主语
+    # 3) 残句：以「并确保…」开头，主语和条件都被留在了上一页
     if text.startswith(FRAGMENT_PREFIX) and _reject_pos(text):
         return "跨页残句"
-
-    # 5) 否决词不在句末：后面还跟着别的分句，模型当成一般性声明
-    span = _reject_pos(text)
-    if span:
-        tail = re.sub(r"[。；，、\s]", "", text[span[1]:])
-        if len(tail) > 2:
-            return "长段落淹没"
 
     return None
 
@@ -254,29 +265,27 @@ def _scalars(text: str) -> dict:
 
 
 def _parse_scoring(text: str) -> list[dict]:
-    """只抓分值 ≥ 10 的评分行——模拟小模型在细分行上的对齐丢失。"""
+    """结构完好的表格（DOCX 的 Markdown）能全对；
+    PDF 展平成单列后行列错位，只抓住分值 ≥ 10 的行。"""
     rows: list[dict] = []
 
-    # DOCX：Markdown 表格
+    # DOCX：Markdown 表格，结构完整 → 全部行都能读到
     for line in text.splitlines():
         if line.count("|") < 2:
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) < 3 or not re.fullmatch(r"\d+(?:\.\d+)?", cells[-1] or ""):
             continue
-        score = float(cells[-1])
-        if score < 10:
-            continue
         rows.append({
             "category": "价格部分" if "报价" in cells[0] else "技术部分",
             "item": cells[0],
-            "max_score": score,
+            "max_score": float(cells[-1]),
             "criteria": cells[1] if len(cells) > 2 else "",
         })
     if rows:
         return rows
 
-    # PDF：表格被展平成单列，按「评分项 / 评分标准 / 分值」三行一组配对
+    # PDF：展平成单列后对齐丢失，只保住高分行
     lines = [x.strip() for x in text.splitlines() if x.strip()]
     idx = 0
     while idx + 2 < len(lines):
@@ -298,15 +307,15 @@ def _parse_scoring(text: str) -> list[dict]:
 
 
 def _parse_qualifications(paras: list[dict]) -> list[dict]:
-    """只抽许可证照类；ISO 体系认证与财务报告会被漏掉。"""
+    """许可证照与体系认证都能抽到，非证书类（财务报告）会归到别处丢失。"""
     out: list[dict] = []
     for para in paras:
         text = para["text"]
         if "投标人" not in text:
             continue
-        if not any(k in text for k in ("营业执照", "资质", "许可证")):
+        if not any(k in text for k in ("营业执照", "资质", "许可证", "认证证书")):
             continue
-        if any(k in text for k in ("认证证书", "财务报告")):
+        if "财务报告" in text:
             continue
         name = re.sub(r"^[（(][一二三四五六七八九十]+[）)]\s*", "", text).rstrip("。")
         out.append({"name": name[:60], "requirement": "提供有效证书复印件并加盖公章", "mandatory": True})
@@ -325,12 +334,27 @@ def _parse_format(paras: list[dict]) -> list[str]:
     return out[:8]
 
 
+JUNK_MARKERS = ("评分标准分值", "条款性质")
+FIELD_LABELS = ("项目名称：", "项目编号：", "招标人：", "项目预算：", "计划工期：")
+
+
+def _is_junk_block(text: str) -> bool:
+    """被拼坏的字段块/表格块：不算条款，直接跳过，避免挤占星号项名额。"""
+    if len(text) > 300:
+        return True
+    if any(marker in text for marker in JUNK_MARKERS):
+        return True
+    return sum(1 for label in FIELD_LABELS if label in text) >= 2
+
+
 def simulate_extraction(text: str) -> dict:
     paras = _paragraphs(text)
     stars: list[dict] = []
     seen: set[str] = set()
 
     for para in paras:
+        if _is_junk_block(para["text"]):
+            continue
         if not _is_candidate(para["text"]):
             continue
         if _why_missed(para):
@@ -344,7 +368,7 @@ def simulate_extraction(text: str) -> dict:
 
     data = {
         "project_scope": "",
-        "star_requirements": stars[:12],
+        "star_requirements": stars[:20],
         "qualifications": _parse_qualifications(paras)[:8],
         "scoring_items": _parse_scoring(text)[:12],
         "format_requirements": _parse_format(paras),
@@ -535,7 +559,7 @@ def _hash_vector(text: str) -> list[float]:
 
 @app.get("/v1/models")
 def models() -> dict:
-    return {"object": "list", "data": [{"id": "gemma-4-26b-it", "object": "model"}]}
+    return {"object": "list", "data": [{"id": "gemma-4-26b-a4b-it", "object": "model"}]}
 
 
 @app.post("/v1/_reset_ocr")
@@ -562,9 +586,13 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="模拟本地 26B 离线模型（OpenAI 兼容）")
     ap.add_argument("--port", type=int, default=9013)
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--model", default="gemma-4-26b-it")
+    ap.add_argument("--model", default="gemma-4-26b-a4b-it")
     ap.add_argument("--ocr-source", default="", help="扫描件参考 PDF，按页返回其文本（模拟视觉转写）")
     args = ap.parse_args()
 
     STATE.pages = _load_ocr_pages(args.ocr_source)
+    print(
+        f"[SIM] 模型 {args.model}｜26B 总参数 MoE（约 3.8B 激活）｜256K 上下文｜多模态\n"
+        "      注意：这是按该型号规格做行为仿真，不是真实权重"
+    )
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
