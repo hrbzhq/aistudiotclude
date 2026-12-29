@@ -310,8 +310,8 @@ def export_project(
                 409,
                 detail={
                     "message": (
-                        f"有 {len(blocked)} 处事实在素材中找不到出处，已阻止导出。"
-                        "请核对后改写，或确认无误后带 force=true 重新导出。"
+                        f"有 {len(blocked)} 处问题未处理（素材中无出处的事实或报价算术不一致），"
+                        "已阻止导出。请核对后改写，或确认无误后带 force=true 重新导出。"
                     ),
                     "findings": blocked[:20],
                 },

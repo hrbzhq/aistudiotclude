@@ -460,14 +460,15 @@ function renderSectionFacts(section) {
     return;
   }
   bar.hidden = false;
-  bar.innerHTML = `⚠ 本章有 <b>${facts.length}</b> 处事实在素材中找不到依据，已替换为「待补充」：
+  bar.innerHTML = `⚠ 本章有 <b>${facts.length}</b> 处待核对问题，已在正文中标注：
     ${facts.map((f) => {
-    const why = f.reason === "mismatch"
-      ? `（素材里没有「${esc(f.subject)}」与该${esc(f.type)}的对应记录）`
-      : "（素材中无出处）";
-    return `${esc(f.type)}「${esc(f.value)}」${why}`;
+    if (f.reason === "arithmetic") return esc(f.value);
+    if (f.reason === "mismatch") {
+      return `${esc(f.type)}「${esc(f.value)}」（素材里没有「${esc(f.subject)}」与该${esc(f.type)}的对应记录）`;
+    }
+    return `${esc(f.type)}「${esc(f.value)}」（素材中无出处，已替换为待补充）`;
   }).join("；")}
-    <span class="fact-hint">请核对原件后手工改写，或先把证明材料补进知识库再重新生成。</span>`;
+    <span class="fact-hint">请核对原件后手工改写，或先把证明材料补进知识库再重新生成。存在未处理问题时导出会被拦截。</span>`;
 }
 
 function selectSection(id) {

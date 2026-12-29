@@ -64,11 +64,17 @@ def build_corpus(db: Session, project: BidProject) -> str:
     return "\n".join(parts)
 
 
-def scan(text: str, corpus: str, relations: bool = True) -> list[dict]:
+def scan(
+    text: str,
+    corpus: str,
+    relations: bool = True,
+    arithmetic: bool = True,
+) -> list[dict]:
     """列出正文里找不到出处的事实。占位符内的内容不计。
 
-    `relations=True` 时追加关联校验（见 factgraph）：金额/编号本身真实，
-    但被安到了错误的主体上，同样算无出处。
+    - `relations=True`：追加关联校验（factgraph），金额/编号真实但挂错主体也算无出处
+    - `arithmetic=True`：追加算术校验（arith），分项对不上合计、单价乘数量不符、
+      大小写金额不一致。**算术问题不遮罩**，只标记并拦截导出——因为无从判断哪个数错了
     """
     corpus_n = norm(corpus)
     cleaned = PLACEHOLDER_RE.sub("", text or "")
@@ -95,6 +101,12 @@ def scan(text: str, corpus: str, relations: bool = True) -> list[dict]:
             if key in seen:
                 continue
             seen.add(key)
+            findings.append(item)
+
+    if arithmetic:
+        from . import arith
+
+        for item in arith.check(text or ""):
             findings.append(item)
 
     return findings
@@ -147,18 +159,27 @@ def apply(db: Session, section: BidSection, corpus: str | None = None) -> list[d
         section.fact_warnings = ""
         return []
 
+    # 算术问题遮罩不了：不知道该改哪个数，只能标记出来拦在导出前
+    maskable = [item for item in findings if item.get("reason") != "arithmetic"]
+    marked = [{"masked": False, **item} for item in findings if item.get("reason") == "arithmetic"]
+
     if settings.fact_auto_mask:
-        masked, applied = mask(section.content or "", findings)
+        masked, applied = mask(section.content or "", maskable)
         section.content = masked
         section.word_count = len(masked)
-        section.fact_warnings = json.dumps(applied, ensure_ascii=False)
-        logger.warning(
-            "章节「%s」有 %s 处事实在素材中无出处，已遮罩为待补充", section.title, len(applied)
-        )
-        return applied
+        warnings = applied + marked
+        section.fact_warnings = json.dumps(warnings, ensure_ascii=False)
+        if applied or marked:
+            logger.warning(
+                "章节「%s」：遮罩 %s 处无出处事实，标记 %s 处算术问题",
+                section.title,
+                len(applied),
+                len(marked),
+            )
+        return warnings
 
     section.fact_warnings = json.dumps(findings, ensure_ascii=False)
-    logger.warning("章节「%s」有 %s 处事实无出处，导出将被拦截", section.title, len(findings))
+    logger.warning("章节「%s」有 %s 处待处理问题，导出将被拦截", section.title, len(findings))
     return findings
 
 

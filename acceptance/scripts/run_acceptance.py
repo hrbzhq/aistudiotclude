@@ -363,6 +363,17 @@ def main() -> int:
                 resp.raise_for_status()
                 (report_dir / f"{stamp}_{out_name}").write_bytes(resp.content)
                 print(f"   导出: {out_name} ({len(resp.content)} bytes)")
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 409:
+                    # 导出闸门生效：带未处理的事实/算术问题时系统拒绝出件，这是预期行为
+                    reason = ""
+                    try:
+                        reason = (exc.response.json().get("detail") or {}).get("message", "")
+                    except Exception:
+                        reason = exc.response.text[:160]
+                    print(f"   [导出被拦截] {reason or '存在未处理问题'}")
+                else:
+                    print(f"   [导出失败] {exc}")
             except Exception as exc:
                 print(f"   [导出失败] {exc}")
 

@@ -40,6 +40,7 @@
 │       ├── auth.py      密码哈希 / JWT 签发解析 / 角色常量
 │       ├── factcheck.py 事实核对：无出处的事实 → 遮罩成待补充
 │       ├── factgraph.py 关联校验：主体与事实的对应关系是否成立
+│       ├── arith.py     算术自洽：分项合计、单价×数量、大小写金额
 │       ├── exporter.py  正文渲染
 │       ├── template.py  导出模板：内置生成、上传校验、两阶段渲染
 │       └── history.py   章节版本历史与标书快照
@@ -364,7 +365,23 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 事实不存在属于词级问题（交给 `factcheck`），主体不存在视为新主体，都不在
 本模块判错配，避免把子公司、简称误伤成编造。
 
-### 4.15 导出闸门
+### 4.15 算术自洽 [arith.py](file:///workspace/backend/app/services/arith.py)
+
+报价数字之间的自相矛盾：分项之和不等于合计、单价乘数量不等于金额、大小写不一致。
+这类问题**不遮罩**（无从判断哪个数错），只标记并进入导出闸门。
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [parse_capital()](file:///workspace/backend/app/services/arith.py#L73-L112) | L73 | 中文大写金额 → 元（支持亿/万/仟/佰/拾/角/分） |
+| [tables()](file:///workspace/backend/app/services/arith.py#L115-L135) | L115 | 从 Markdown 文本切出表格，跳过 `---` 分隔行 |
+| [check_table_math()](file:///workspace/backend/app/services/arith.py#L153-L219) | L153 | 单价×数量、分项之和两条规则；单位不同则跳过以免误判 |
+| [check_capital()](file:///workspace/backend/app/services/arith.py#L222-L256) | L222 | 同句内大小写金额比对 |
+| [check()](file:///workspace/backend/app/services/arith.py#L259-L261) | L259 | 汇总入口 |
+
+容差：`max(1 元, 1%)`，用于吸收四舍五入。只在表头同时具备「数量/单价/金额」
+或存在「合计/总计」行时才判定，文本段落的自由表述不校验——宁可漏报不误报。
+
+### 4.16 导出闸门
 
 `api/project.py` 的 `export_project` 在 `FACT_BLOCK_EXPORT=true` 且
 `factcheck.unhandled(project)` 非空时返回 409，列出章节与数值；

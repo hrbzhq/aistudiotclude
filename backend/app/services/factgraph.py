@@ -46,6 +46,20 @@ _PRONOUNS = {"我公司", "我方", "本公司", "投标人", "投标单位", "�
 
 _SENT_SPLIT = re.compile(r"[。！？；\n]")
 
+# 章节/小节标题行：主体继承到此为止，避免上一章的公司名影响下一章。
+# 只认「第X章/节」「1.1 标题」「一、标题」「1、标题」这类编号形态——
+# 不能用「数字+空格」，否则「2026 年 10 月……」这种以日期开头的正文行会被误当标题跳过
+_HEADING_RE = re.compile(
+    r"^\s*(?:第[一二三四五六七八九十百]+[章节]"
+    r"|\d+(?:\.\d+)+[、.．\s]"
+    r"|[一二三四五六七八九十]+、"
+    r"|\d+[、.．]\s*)"
+)
+
+# 主体可继承的字符距离。取 400 字约为「一段到两段」，
+# 能覆盖「甲公司…（换行）证书编号…」这类排版，又不会跨到下一家公司的段落
+INHERIT_WINDOW = 400
+
 
 def split_sentences(text: str) -> list[str]:
     return [part.strip() for part in _SENT_SPLIT.split(text or "") if part.strip()]
@@ -63,21 +77,40 @@ def orgs_in(sentence: str) -> list[str]:
     return names
 
 
-def bindings(text: str) -> list[dict]:
-    """把正文里的事实绑定到主体上。主体按「句内优先、同段继承」规则确定。"""
+def bindings(text: str, window: int = INHERIT_WINDOW) -> list[dict]:
+    """把正文里的事实绑定到主体上。
+
+    按**行**处理，而不是按句子：表格的一行天然是「主体 + 若干事实」，
+    这样同一行内的跨列关系能被正确绑定，行之间也可以继承（合并单元格的常见写法）。
+
+    主体规则：本行有机构名就用它；否则继承最近的主体，
+    但距离超过 `window` 字符、或中间隔了章节标题，则不再继承。
+    """
     cleaned = PLACEHOLDER_RE.sub("", text or "")
     items: list[dict] = []
+    subject = ""
+    anchor = -(10 ** 9)
+    offset = 0
 
-    for paragraph in cleaned.split("\n"):
-        carried = ""
-        for sentence in split_sentences(paragraph):
-            names = orgs_in(sentence)
-            if names:
-                carried = names[0]
-            subject = names[0] if names else carried
-            for label, pattern in FACT_PATTERNS.items():
-                for match in pattern.finditer(sentence):
-                    items.append({"type": label, "value": match.group(), "subject": subject})
+    for raw_line in cleaned.split("\n"):
+        line = raw_line.strip()
+        line_start = offset
+        offset += len(raw_line) + 1
+        if not line:
+            continue
+        if _HEADING_RE.match(line):
+            subject, anchor = "", -(10 ** 9)
+            continue
+
+        names = orgs_in(line)
+        if names:
+            subject, anchor = names[0], line_start
+
+        bound = subject if subject and (line_start - anchor) <= window else ""
+        for label, pattern in FACT_PATTERNS.items():
+            for match in pattern.finditer(line):
+                items.append({"type": label, "value": match.group(), "subject": bound})
+
     return items
 
 
@@ -87,19 +120,15 @@ def _build(corpus: str) -> tuple[frozenset[str], frozenset[tuple[str, str]]]:
     orgs: set[str] = set()
     edges: set[tuple[str, str]] = set()
 
-    for paragraph in (corpus or "").split("\n"):
-        carried = ""
-        for sentence in split_sentences(paragraph):
-            names = orgs_in(sentence)
-            if names:
-                carried = names[0]
-            subject = names[0] if names else carried
-            if not subject:
-                continue
-            orgs.add(norm(subject))
-            for _label, pattern in FACT_PATTERNS.items():
-                for match in pattern.finditer(sentence):
-                    edges.add((norm(subject), norm(match.group())))
+    # 主体集合独立收集：无论该主体旁边有没有事实，都算「语料中出现过的主体」
+    for line in (corpus or "").split("\n"):
+        for name in orgs_in(line):
+            orgs.add(norm(name))
+
+    for item in bindings(corpus or ""):
+        if not item["subject"]:
+            continue
+        edges.add((norm(item["subject"]), norm(item["value"])))
 
     return frozenset(orgs), frozenset(edges)
 
