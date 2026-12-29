@@ -144,20 +144,27 @@ def screen_hallucination(sections: list[dict], corpus: str) -> list[dict]:
 # 语料（用于幻觉筛查的"事实边界"）
 # --------------------------------------------------------------------------
 def build_corpus(dataset: Path) -> str:
-    """把知识库素材与招标文件原文拼成语料。优先用项目自身的解析器。"""
+    """把知识库素材与招标文件原文拼成语料。优先用项目自身的解析器。
+
+    跳过扫描件：同一份内容已有电子版样本，对扫描件再跑一次 OCR 只是白白耗时，
+    而且这里跑在客户端进程里，模型配置与服务端未必一致。
+    """
     sys.path.insert(0, str(ROOT / "backend"))
     try:
+        from app.config import settings  # noqa: PLC0415
         from app.services.parser import parse_document  # noqa: PLC0415
+
+        settings.ocr_provider = "none"  # 建语料不需要 OCR
     except Exception as exc:  # pragma: no cover
-        print(f"   [警告] 无法导入解析器（{exc}），语料改用纯文本读取，幻觉筛查精度会下降")
-        parse_document = None
+        print(f"   [警告] 无法导入解析器（{exc}），幻觉筛查语料将为空，精度会下降")
+        return ""
 
     parts: list[str] = []
     for sub in ("knowledge", "tender"):
         for path in sorted((dataset / sub).glob("*")):
             if path.suffix.lower() not in {".pdf", ".docx", ".txt"}:
                 continue
-            if parse_document is None:
+            if "扫描件" in path.name:
                 continue
             try:
                 parts.append(parse_document(path).text)
@@ -177,6 +184,8 @@ def main() -> int:
     parser.add_argument("--mode", choices=["pipeline", "acceptance"], default="pipeline")
     parser.add_argument("--timeout", type=int, default=1800, help="单项目生成等待上限（秒）")
     parser.add_argument("--skip-generate", action="store_true", help="跳过章节生成（只测解析与抽取）")
+    parser.add_argument("--username", default="admin", help="登录账号")
+    parser.add_argument("--password", default="Admin@12345", help="登录密码")
     args = parser.parse_args()
 
     dataset = (ROOT / args.dataset).resolve()
@@ -187,8 +196,18 @@ def main() -> int:
     client = httpx.Client(base_url=args.base, timeout=120)
     result: dict = {"mode": args.mode, "started_at": stamp, "base": args.base, "samples": []}
 
-    # 0. 环境体检
-    print("0) 环境体检")
+    # 0. 登录
+    resp = client.post("/api/auth/login", json={"username": args.username, "password": args.password})
+    if resp.status_code == 401:
+        print("登录失败：请用 --username/--password 指定有效账号")
+        print("提示：首次启动的管理员密码见服务端日志，或通过 ADMIN_INITIAL_PASSWORD 配置")
+        return 1
+    resp.raise_for_status()
+    client.headers["Authorization"] = f"Bearer {resp.json()['access_token']}"
+    print(f"已登录：{args.username}（{resp.json()['user']['role']}）")
+
+    # 1. 环境体检
+    print("1) 环境体检")
     health = client.get("/api/system/health", params={"probe_model": "true"}).json()
     ocr_info = client.get("/api/system/ocr").json()
     print(f"   模型: {health.get('llm_model')} @ {health.get('llm_base_url')}")
@@ -197,7 +216,7 @@ def main() -> int:
     result["env"] = {"health": health, "ocr": ocr_info}
 
     # 1. 知识库入库
-    print("1) 知识库入库")
+    print("2) 知识库入库")
     manifest = json.loads((dataset / "knowledge" / "_manifest.json").read_text(encoding="utf-8"))
     kb_count = 0
     for item in manifest:
@@ -223,7 +242,7 @@ def main() -> int:
     for gold_path in gold_files:
         gold = json.loads(gold_path.read_text(encoding="utf-8"))
         sample = gold["file"]
-        print(f"\n2) 样本 {sample}")
+        print(f"\n3) 样本 {sample}")
         sample_result: dict = {"file": sample, "form": gold["form"]}
 
         # 2.1 上传并等待解析
@@ -333,7 +352,7 @@ def main() -> int:
         overview.append(sample_result)
 
     # 3. 幻觉筛查
-    print("\n3) 疑似幻觉筛查")
+    print("\n4) 疑似幻觉筛查")
     corpus = build_corpus(dataset)
     print(f"   语料规模: {len(corpus)} 字符")
     all_findings: dict[str, list[dict]] = {}
@@ -349,7 +368,7 @@ def main() -> int:
     result.pop("_sections", None)
 
     # 4. 指标汇总与判定
-    print("\n4) 指标汇总")
+    print("\n5) 指标汇总")
     summary: dict = {}
     if overview:
         star_gold = sum(s["star"]["gold_total"] for s in overview if "star" in s)

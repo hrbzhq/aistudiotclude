@@ -14,6 +14,7 @@
 | 模型接入 | 任意 OpenAI 兼容服务（vLLM / Ollama / Xinference / 自建网关） |
 | 扫描件 | 逐页 OCR，PaddleOCR 本地识别 / 内网视觉模型，可插拔 |
 | 前端 | 原生 JS 单页，无构建步骤 |
+| 认证 | 账号密码 + 自实现 HS256 JWT，三种角色（admin / editor / viewer），标准库实现 |
 | 主工作流 | 招标解析（含 OCR） → 目录规划 → 章节生成 → AI 改写 → 合规校验 → Word 导出 |
 
 技术选型的第一原则是**零外部 SaaS 依赖**：不引入 Redis、向量数据库、消息队列，
@@ -26,15 +27,17 @@
 ```
 /workspace
 ├── backend/app/
-│   ├── main.py          FastAPI 入口（lifespan 建表、挂路由、托管前端）
+│   ├── main.py          FastAPI 入口（lifespan 建表、创建初始管理员、挂路由、托管前端）
 │   ├── config.py        全部配置（pydantic-settings，环境变量覆盖）
 │   ├── db.py            引擎、会话工厂、Base、init_db
-│   ├── models.py        ORM 模型（8 张表）
+│   ├── deps.py          认证依赖：JWT → 当前用户 → 角色判定
+│   ├── models.py        ORM 模型（9 张表）
 │   ├── schemas.py       Pydantic 出入参与抽取结果 Schema
 │   ├── jobs.py          后台作业（独立 DB 会话）
-│   ├── api/             HTTP 路由层（含 template.py 导出模板、history.py 版本历史）
+│   ├── api/             HTTP 路由层（含 auth.py 登录与用户管理、template.py 导出模板、history.py 版本历史）
 │   └── services/        领域服务层
 │       ├── ocr/         扫描件识别（paddle / vlm 可插拔）
+│       ├── auth.py      密码哈希 / JWT 签发解析 / 角色常量
 │       ├── exporter.py  正文渲染
 │       ├── template.py  导出模板：内置生成、上传校验、两阶段渲染
 │       └── history.py   章节版本历史与标书快照
@@ -54,7 +57,7 @@
 
 ## 三、核心数据模型
 
-[models.py](file:///workspace/backend/app/models.py) 共 5 张表，关系如下：
+[models.py](file:///workspace/backend/app/models.py) 共 9 张表，关系如下：
 
 ```
 KnowledgeDoc ──1:N──> KnowledgeChunk
@@ -62,6 +65,11 @@ KnowledgeDoc ──1:N──> KnowledgeChunk
 
 Tender ──1:N──> BidProject ──1:N──> BidSection
 (招标文件)        (标书项目)          (章节)
+                      │                 │
+                      │                 └──1:N──> SectionVersion（章节版本）
+                      └──1:N──> ProjectSnapshot（整本快照）
+
+User（账号与角色，独立表，与业务数据无外键）
 ```
 
 | 模型 | 行号 | 关键字段 |
@@ -74,6 +82,7 @@ Tender ──1:N──> BidProject ──1:N──> BidSection
 | [ExportTemplate](file:///workspace/backend/app/models.py#L126-L138) | L126 | 企业导出模板，`unknown_vars` 记录扫描到的未定义变量 |
 | [SectionVersion](file:///workspace/backend/app/models.py#L141-L161) | L141 | 章节版本：`version_no`、`content`、`source`、`instruction` |
 | [ProjectSnapshot](file:///workspace/backend/app/models.py#L165-L184) | L165 | 整本标书快照：`payload`（章节 JSON）、`reason`、统计字段 |
+| [User](file:///workspace/backend/app/models.py#L187-L204) | L187 | `username`（唯一索引）、`password_hash`、`role`、`is_active`、`must_change_password`、`last_login_at` |
 
 ### 关键设计：`requirement_refs`
 
@@ -264,6 +273,37 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 快照点分布：`generate` / `rewrite` / `manual` / `rollback` 四个来源，
 分别在 [api/project.py](file:///workspace/backend/app/api/project.py) 的三个写端点与 [jobs.py](file:///workspace/backend/app/jobs.py) 的批量生成作业里触发。
 
+### 4.12 认证与账号 [auth.py](file:///workspace/backend/app/services/auth.py)
+
+不引 PyJWT / passlib，全部用标准库实现，保持「零额外依赖」。
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [hash_password()](file:///workspace/backend/app/services/auth.py#L65-L70) | L65 | `pbkdf2_hmac` + 随机盐，输出 `pbkdf2_sha256$20万轮$盐$摘要` |
+| [verify_password()](file:///workspace/backend/app/services/auth.py#L72-L83) | L72 | 解析出盐与轮数重算比对，`hmac.compare_digest` 防时序侧信道 |
+| [generate_password()](file:///workspace/backend/app/services/auth.py#L85-L92) | L85 | 首次启动用的随机初始密码（去掉易混淆字符） |
+| [get_secret()](file:///workspace/backend/app/services/auth.py#L32-L62) | L32 | 取 `AUTH_SECRET`；未配置则生成并写入 `data/.secret_key`（600） |
+| [create_token()](file:///workspace/backend/app/services/auth.py#L108-L122) | L108 | 自实现 HS256 JWT，载荷 `sub/username/role/iat/exp` |
+| [decode_token()](file:///workspace/backend/app/services/auth.py#L128-L150) | L128 | 校验签名与过期，失败抛 [TokenError](file:///workspace/backend/app/services/auth.py#L124) |
+| [validate_role()](file:///workspace/backend/app/services/auth.py#L156-L162) | L156 | 角色白名单：`admin` / `editor` / `viewer` |
+
+角色常量为模块级：[ROLES](file:///workspace/backend/app/services/auth.py#L152)、
+[WRITE_ROLES](file:///workspace/backend/app/services/auth.py#L153)。
+
+请求侧在 [deps.py](file:///workspace/backend/app/deps.py)：
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [get_current_user()](file:///workspace/backend/app/deps.py#L27-L60) | L27 | 解令牌 → **重新查库取用户**（不信令牌里的 role）→ 校验 `is_active` |
+| [require_user()](file:///workspace/backend/app/deps.py#L63-L73) | L63 | 登录即可读；非 `GET/HEAD/OPTIONS` 要求 `role ∈ WRITE_ROLES` |
+| [require_admin()](file:///workspace/backend/app/deps.py#L76-L78) | L76 | 用户管理专用 |
+
+**为什么按 HTTP 方法判权**：`main.py` 里把 `require_user` 一次性挂到全部业务路由，
+新增端点默认就受保护。若改为逐端点标注，漏标是必然发生的。
+
+**为什么每次查库**：停用账号、改角色必须立即生效。若信令牌，一个离职员工的令牌
+在有效期内仍能改标书。
+
 ---
 
 ## 五、API 层
@@ -272,6 +312,7 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 
 | 文件 | 前缀 | 主要端点 |
 |------|------|----------|
+| [auth.py](file:///workspace/backend/app/api/auth.py) | `/api/auth` | `POST /login`、`GET /me`、`POST /password`、`GET/POST /users`、`PATCH/DELETE /users/{id}` |
 | [system.py](file:///workspace/backend/app/api/system.py) | `/api/system` | `GET /health?probe_model=` |
 | [knowledge.py](file:///workspace/backend/app/api/knowledge.py) | `/api/knowledge` | `POST /documents`、`GET /documents`、`POST /search`、`GET /stats` |
 | [tender.py](file:///workspace/backend/app/api/tender.py) | `/api/tenders` | `POST ""`、`GET /{id}`、`POST /{id}/reparse` |
@@ -281,6 +322,8 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 
 几个值得注意的端点实现：
 
+- [login()](file:///workspace/backend/app/api/auth.py#L25-L46) — 用户名不存在与密码错误统一返回同一话术，防用户名枚举；成功时更新 `last_login_at`
+- [update_user()](file:///workspace/backend/app/api/auth.py#L114-L151) / [delete_user()](file:///workspace/backend/app/api/auth.py#L154-L176) — **最后一个启用管理员的保护**：降级、停用、删除前统计启用 admin 数，只剩一个直接 400；同时禁止停用/删除自己
 - [upload_tender()](file:///workspace/backend/app/api/tender.py#L35-L62) — 上传后立即返回，解析走 `background.add_task(parse_tender_job, id)`
 - [build_outline()](file:///workspace/backend/app/api/project.py#L88-L128) — 重建目录前显式删除旧章节，避免残留串位
 - [generate_section()](file:///workspace/backend/app/api/project.py#L155-L198) — 同步执行，失败时把错误写进 `section.error` 再抛 502
@@ -312,6 +355,9 @@ FastAPI 的 `BackgroundTasks` 在请求返回后同进程执行，**请求级会
 main.py
  ├─ config.py ────────────── 全局单例 settings
  ├─ db.py ────────────────── 引擎 / 会话 / Base / 增量补列
+ ├─ main.py 的 bootstrap_admin() ── 首次启动建管理员（services/auth.py 提供哈希与随机密码）
+ ├─ deps.py ──────────────── require_user / require_admin（挂到下列业务路由）
+ ├─ api/auth.py ──────────── services/auth.py, deps.get_current_user, models.User
  ├─ api/system.py  ───────── llm.health(), ocr.describe()
  ├─ api/knowledge.py ─────── knowledge, jobs.ingest_knowledge_job
  ├─ api/tender.py ────────── extractor, knowledge, jobs.parse_tender_job
@@ -319,6 +365,7 @@ main.py
                                 │
                                 ▼
                         services/*
+                          ├─ auth.py ───────────> models（users 表）
                           ├─ parser.py ──> ocr/ ──> llm.py（vlm 时）
                           ├─ extractor.py ───────> llm.py
                           ├─ outline.py ─────────> llm.py
@@ -333,6 +380,9 @@ main.py
 依赖规则：
 - `services/` **不得** import `api/`（单向依赖）
 - 只有 [llm.py](file:///workspace/backend/app/services/llm.py) 允许发起对外 HTTP 请求
+- `deps.py` 依赖 `services/auth.py` 与 `models.User`，被 `api/*` 与 `main.py` 引用；
+  `services/auth.py` **不** import `deps.py`（避免环）
+- `services/auth.py` 只用到标准库 `hashlib/hmac/secrets/base64/json`，不引第三方 JWT 库
 - `parser.py` 在函数内部延迟 import `ocr`，避免 `ocr → llm` 与 `parser` 形成导入环
 - `models.py` 不依赖任何 service，避免循环导入
 - `db.init_db()` 内部延迟 import `models`，规避导入环
@@ -341,17 +391,20 @@ main.py
 
 ## 八、前端 [frontend/](file:///workspace/frontend)
 
-原生 JS 单页，无构建步骤，由 FastAPI 以静态资源托管（[main.py#L54-L59](file:///workspace/backend/app/main.py#L54-L59)）。
+原生 JS 单页，无构建步骤，由 FastAPI 以静态资源托管（[main.py#L107-L112](file:///workspace/backend/app/main.py#L107-L112)）。
 
 | 文件 | 职责 |
 |------|------|
-| [index.html](file:///workspace/frontend/index.html) | 三个视图：知识库 / 招标解析 / 标书生成 |
+| [index.html](file:///workspace/frontend/index.html) | 登录遮罩 + 四个视图：知识库 / 招标解析 / 标书生成 / 用户管理（仅管理员可见） |
 | [app.js](file:///workspace/frontend/app.js) | 全部交互逻辑，无依赖 |
 | [style.css](file:///workspace/frontend/style.css) | 深色主题，CSS 变量集中在 `:root` |
 
 关键交互：
-- [api()](file:///workspace/frontend/app.js#L14-L26) — fetch 封装，统一抛 `detail` 错误信息
+- [bootstrap()](file:///workspace/frontend/app.js#L987-L999) — 启动先查 `localStorage` 里的令牌：无令牌弹登录框，有令牌则 `GET /api/auth/me` 验证后才 `startApp()`
+- [applyUser()](file:///workspace/frontend/app.js#L32-L42) — 根据 `role` 控制 `.admin-only` 元素显隐；`must_change_password` 时弹提示
+- [api()](file:///workspace/frontend/app.js#L65-L87) — fetch 封装，自动附加 `Authorization: Bearer`；**401 统一清令牌并弹回登录框**，统一抛 `detail` 错误信息
 - `loadKnowledge` / `loadTenders` / `loadProjects` — 加载后**若存在处理中项则自我轮询**
+- [loadUsers()](file:///workspace/frontend/app.js#L862-L940) — 用户管理列表，行内改角色 / 启停 / 重置密码
 - `pollProject()` — 批量生成期间每 3 秒刷新，且**只在编辑框为空时回填**，不打断用户输入
 - `renderCompliance()` — 渲染三态报告
 
@@ -368,11 +421,13 @@ python3 -m venv .venv
 
 cp backend/.env.example backend/.env
 # 编辑 LLM_BASE_URL / LLM_MODEL / LLM_EMBED_MODEL（OCR 默认 auto）
+# 首次部署建议同时设 ADMIN_INITIAL_PASSWORD，否则随机密码只在启动日志打印一次
 
 cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080
 ```
 
-访问 `http://localhost:8080`，API 文档在 `/docs`。
+访问 `http://localhost:8080`，用 `admin` + 密码登录；API 文档在 `/docs`。
+除 `POST /api/auth/login` 与 `GET /api/ping` 外，所有接口都要求 `Authorization: Bearer <token>`。
 
 ### 无模型时的本地联调
 
@@ -380,7 +435,8 @@ cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080
 python backend/scripts/mock_llm.py --port 9011     # 终端 A
 # .env 里 LLM_BASE_URL=http://127.0.0.1:9011/v1
 cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080   # 终端 B
-python backend/scripts/smoke_test.py --base http://127.0.0.1:8080       # 终端 C
+python backend/scripts/smoke_test.py --base http://127.0.0.1:8080 \
+  --username admin --password 你的密码                                   # 终端 C
 ```
 
 [mock_llm.py](file:///workspace/backend/scripts/mock_llm.py) 按 prompt 关键词返回结构化假数据，
@@ -419,6 +475,7 @@ docker compose up -d --build
 | 生成 | `SECTION_DEFAULT_WORDS` |
 | 版本 | `SECTION_VERSION_LIMIT`（每章保留的最近版本数） |
 | OCR | `OCR_PROVIDER`、`OCR_MIN_CHARS_PER_PAGE`、`OCR_DPI`、`OCR_MAX_PAGES`、`OCR_VLM_MODEL` |
+| 认证 | `AUTH_ENABLED`、`AUTH_SECRET`、`AUTH_TOKEN_TTL_MINUTES`、`ADMIN_USERNAME`、`ADMIN_INITIAL_PASSWORD` |
 | 服务 | `HOST`、`PORT`、`DATA_DIR` |
 
 **最容易配错的是 `LLM_CONTEXT_CHARS`**：它必须小于模型的上下文窗口。
@@ -430,7 +487,7 @@ docker compose up -d --build
 
 按这个顺序读，能不跳步地理解整个系统：
 
-1. [models.py](file:///workspace/backend/app/models.py) — 先看懂 5 张表和 `requirement_refs`
+1. [models.py](file:///workspace/backend/app/models.py) — 先看懂 9 张表和 `requirement_refs`
 2. [schemas.py](file:///workspace/backend/app/schemas.py) — 看懂 `TenderExtraction` 的结构
 3. [parser.py](file:///workspace/backend/app/services/parser.py) + [ocr/](file:///workspace/backend/app/services/ocr) — 文件怎么变成文本（含扫描件处理）
 4. [extractor.py](file:///workspace/backend/app/services/extractor.py) — 文本怎么变成结构化数据
@@ -440,4 +497,5 @@ docker compose up -d --build
 8. [exporter.py](file:///workspace/backend/app/services/exporter.py) — 正文怎么渲染成 Word
 9. [template.py](file:///workspace/backend/app/services/template.py) — 企业模板怎么接管外壳（两阶段渲染）
 10. [history.py](file:///workspace/backend/app/services/history.py) — 内容怎么做到不会丢（版本 + 快照）
-11. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程
+11. [services/auth.py](file:///workspace/backend/app/services/auth.py) + [deps.py](file:///workspace/backend/app/deps.py) — 口令与令牌怎么校验、写权限怎么拦（很短，10 分钟）
+12. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程

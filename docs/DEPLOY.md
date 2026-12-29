@@ -122,20 +122,22 @@ cd backend
 ../.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8080
 ```
 
-访问 `http://<服务器IP>:8080`。
+访问 `http://<服务器IP>:8080`，用 `admin` + 密码登录。
+首次启动会创建管理员：密码取 `.env` 里的 `ADMIN_INITIAL_PASSWORD`，
+留空则随机生成并**只在启动日志打印一次**（详见第九节）。
 
 ### 方式二：Docker Compose（推荐生产）
 
 ```bash
 cp backend/.env.example backend/.env
-vi backend/.env            # 把 LLM_BASE_URL 指向模型服务
+vi backend/.env            # 把 LLM_BASE_URL 指向模型服务，并设置 ADMIN_INITIAL_PASSWORD
 
 mkdir -p backend/data
 docker compose up -d --build
 docker compose logs -f app
 ```
 
-`data/` 目录挂载到宿主机，容器重建不丢数据。
+`data/` 目录挂载到宿主机，容器重建不丢数据（账号、密钥、`.secret_key` 都在里面）。
 
 ### 方式三：systemd 常驻
 
@@ -221,15 +223,43 @@ systemctl daemon-reload && systemctl enable --now bid-agent
 - 大量扫描件的项目解析太慢 → 考虑换 GPU 视觉模型，或在业务侧先把 PDF 预处理成文本版
 - 确认无扫描件、想省资源 → `OCR_PROVIDER=none`，但扫描件会直接报错而非静默通过
 
+### 认证与权限相关
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `AUTH_ENABLED` | `true` | 是否强制登录。只有本机调试才设为 `false`（此时按虚拟管理员放行） |
+| `AUTH_SECRET` | 空 | JWT 签名密钥。留空则自动生成并写入 `data/.secret_key`（600 权限，重启沿用） |
+| `AUTH_TOKEN_TTL_MINUTES` | `720` | 登录令牌有效期，默认 12 小时。下班前登录第二天要重登可调大到 1440 |
+| `ADMIN_USERNAME` | `admin` | 首次启动创建的管理员账号名 |
+| `ADMIN_INITIAL_PASSWORD` | 空 | 管理员初始密码。留空则随机生成并**只在启动日志打印一次** |
+
+> `AUTH_SECRET` 显式配置更稳妥（`openssl rand -base64 48`）。
+> 自动生成的密钥存在 `data/.secret_key` 里，**删 `data/` 会让全部在线会话立即失效**，但不影响账号本身。
+
 ## 五、第四步：上线验证
 
 ```bash
-# 1. 健康检查（含模型连通性探测）
-curl "http://127.0.0.1:8080/api/system/health?probe_model=true"
+# 1. 存活探针（免登录）
+curl "http://127.0.0.1:8080/api/ping"
+
+# 2. 确认接口已受保护：不带令牌应为 401
+curl -i "http://127.0.0.1:8080/api/tenders"
+
+# 3. 登录拿令牌
+curl -s "http://127.0.0.1:8080/api/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"你的密码"}'
+# 返回 {"access_token":"...","token_type":"bearer","user":{...}}
+
+# 4. 健康检查（含模型连通性探测，带令牌）
+TOKEN=<上一步的 access_token>
+curl "http://127.0.0.1:8080/api/system/health?probe_model=true" \
+  -H "Authorization: Bearer $TOKEN"
 # 期望看到 chat_ok=true, embed_ok=true, embed_dim=1024
 
-# 2. 端到端冒烟
-python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
+# 5. 端到端冒烟
+python backend/scripts/smoke_test.py --base http://127.0.0.1:8080 \
+  --username admin --password 你的密码
 ```
 
 冒烟测试会真实走一遍完整链路。注意：它会往数据库写入测试数据，
@@ -237,7 +267,8 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 
 ## 六、反代与 HTTPS
 
-内网也建议上 Nginx，方便日后接统一登录与域名。
+内网也建议上 Nginx：一是认证走的是 `Authorization` 头，需要 HTTPS 才不至于裸传口令；
+二是方便日后绑定域名。
 
 ```nginx
 server {
@@ -267,7 +298,8 @@ server {
 
 ```
 data/
-├── app.db          SQLite：知识库索引、招标、项目、章节内容
+├── app.db          SQLite：账号、知识库索引、招标、项目、章节内容
+├── .secret_key     JWT 签名密钥（未显式配置 AUTH_SECRET 时自动生成，600 权限）
 ├── uploads/        上传的原始招标文件与知识库文档
 ├── templates/      导出模板（default_bid.docx 为内置默认，删除后会自动重建）
 └── exports/        导出的标书 .docx
@@ -308,12 +340,89 @@ systemctl start bid-agent
 | PaddleOCR 首次运行卡住 | 在下载模型，需外网 | 配代理，或手工放模型到 `~/.paddleocr/` |
 | 视觉模型 OCR 很慢 | 7B 以上模型 + 高分辨率图 | 换 7B 量化版，或降 `OCR_DPI` 到 150 |
 
-## 九、安全加固清单
+## 九、认证与账号
 
-1. **不要暴露到公网**。系统无认证，仅限内网使用。
-2. 需要多人使用时，先接公司统一登录（在 Nginx 层做 `auth_request`，或加 OAuth 中间件），
-   并补上按项目的数据隔离。
-3. `data/` 目录权限设为 `700`，仅服务账号可读 —— 里面有全部投标报价与客户合同。
-4. 模型服务的 `LLM_API_KEY` 若可配置，务必设置并在 `.env` 中同步。
-5. 定期清理 `data/exports/`：导出件含完整标书内容，按公司数据留存制度处理。
-6. 知识库文档来自业务部门，上传前应确认不包含超出范围的敏感信息。
+### 初始管理员怎么来
+
+首次启动时 `bootstrap_admin()` 检查用户表，为空则按配置创建一个管理员。两种方式：
+
+```bash
+# 方式一（推荐，便于自动化部署）：显式指定
+ADMIN_INITIAL_PASSWORD='改成你自己的密码' ../.venv/bin/python -m uvicorn app.main:app --port 8080
+
+# 方式二：不指定，自动生成随机密码
+../.venv/bin/python -m uvicorn app.main:app --port 8080
+# 启动日志里会有（只打印这一次）：
+# WARNING 已创建初始管理员账号，请登录后立即修改密码
+# WARNING   用户名: admin
+# WARNING   密码  : xxxxxxxxxxxxxxxx
+```
+
+非首次启动不会重复创建，也不会覆盖已有密码。账号存在 `users` 表里，密码是
+`pbkdf2_sha256$20万轮$盐$摘要`，不可逆。
+
+### 角色
+
+| 角色 | 代码 | 读 | 写 | 用户管理 |
+|------|------|----|----|---------|
+| 管理员 | `admin` | ✅ | ✅ | ✅ |
+| 投标专员 | `editor` | ✅ | ✅ | ❌ |
+| 只读 | `viewer` | ✅ | ❌ | ❌ |
+
+「写」按 HTTP 方法判定：`GET/HEAD/OPTIONS` 视为读，其余（POST/PATCH/DELETE/PUT）视为写。
+判定逻辑集中在 [deps.py](file:///workspace/backend/app/deps.py) 的 `require_user`，
+由一个依赖统一挂到全部业务路由，不依赖每个端点自己记得标注。
+
+管理员在界面「用户管理」里可以新建账号、改角色、停用、重置密码。
+**系统会阻止把最后一个启用中的管理员降级、停用或删除**，也阻止停用/删除自己。
+
+### 令牌与生效规则
+
+- 登录返回 HS256 JWT，前端存 `localStorage`，每次请求带 `Authorization: Bearer <token>`
+- 令牌里写了 `user_id / username / role`，但**服务端每次请求都以数据库里的当前记录为准**
+  （见 `deps.py:get_current_user`），所以停用账号、调整角色是**立即生效**的，不用等令牌过期
+- 改密码不会踢掉其他在线会话（令牌本身无状态）。要强制全员重登：换 `AUTH_SECRET` 后重启
+- 令牌过期或签名不符返回 401，前端会自动清令牌并弹回登录框
+
+### 上线前必做
+
+1. **改掉初始密码**，并为每个使用者建独立账号，不要共用 `admin`
+2. **`AUTH_SECRET` 显式配置**并纳入密钥管理，否则多实例部署时各实例密钥不同，登录会互相踢
+3. **上 HTTPS**（见第六节）。口令和令牌是明文传输的，纯 HTTP 等于把密码写在网络上
+4. `data/.secret_key`、`backend/.env` 权限设为 `600`，`data/` 设为 `700`
+
+### 扩展点：接公司统一登录（LDAP / OAuth / 企业微信）
+
+系统刻意把认证做得很薄，只为拦住「内网谁都能改标书」这个问题，没做 SSO。要接 SSO 改三处：
+
+| 目的 | 位置 |
+|------|------|
+| 把「用户名密码校验」换掉 | [api/auth.py](file:///workspace/backend/app/api/auth.py#L25) 的 `login()`，改为向 LDAP/SSO 验证，通过后按用户名 find-or-create 本地用户 |
+| 换发自己的令牌格式 | [services/auth.py](file:///workspace/backend/app/services/auth.py) 的 `create_token()`，若改用公司 JWT 则同步替换 `decode_token()` |
+| 从外部身份映射到本地用户与角色 | [deps.py](file:///workspace/backend/app/deps.py#L27) 的 `get_current_user()`，可在此按 AD 组映射到 `admin/editor/viewer` |
+
+也可以完全不加中间件、在 Nginx 层做 `auth_request` 校验公司 SSO，再把 `X-Remote-User`
+传给应用 —— 但这种做法需要额外改 `get_current_user` 信任该请求头，**务必确认应用端口不对外暴露**。
+
+### 认证相关故障
+
+| 现象 | 原因 | 处理 |
+|------|------|------|
+| 全部接口返回 401 | 未登录或令牌过期 | 重新登录；检查前端是否清过 `localStorage` |
+| 登录返回 401「用户名或密码错误」 | 密码错 / 账号不存在 / 账号已停用（统一话术，防用户名枚举） | 找管理员重置密码或解除停用 |
+| 登录成功但立刻 401 | 多实例 `AUTH_SECRET` 不一致，或重启后删了 `data/.secret_key` | 显式配置统一的 `AUTH_SECRET` |
+| 写操作 403「当前角色为只读」 | 账号是 `viewer` | 管理员改成 `editor`（立即生效，无需重登） |
+| 访问「用户管理」403 | 非管理员 | 正常行为，只有 `admin` 可见可调 |
+| 忘记管理员密码且无其他管理员 | 无找回入口 | 停服务后 `sqlite3 backend/data/app.db "DELETE FROM users;"`，重启即重新 bootstrap（**会清空全部账号**） |
+
+## 十、安全加固清单
+
+1. **仍然不要暴露到公网**。已有账号密码 + JWT，但这是内网级认证，不含双因素、登录限流、审计日志。
+2. 若确实需要外网访问，必须前置 VPN 或零信任网关，并补登录失败次数限制与操作审计。
+3. `data/` 目录权限设为 `700`，仅服务账号可读 —— 里面有全部投标报价、客户合同与口令哈希。
+4. `backend/.env`（含 `AUTH_SECRET`、`LLM_API_KEY`）与 `data/.secret_key` 权限设为 `600`。
+5. 模型服务的 `LLM_API_KEY` 若可配置，务必设置并在 `.env` 中同步。
+6. 定期清理 `data/exports/`：导出件含完整标书内容，按公司数据留存制度处理。
+7. 知识库文档来自业务部门，上传前应确认不包含超出范围的敏感信息。
+8. 定期导出 `users` 表备份 —— 数据库一旦丢失，所有账号需重建。
+

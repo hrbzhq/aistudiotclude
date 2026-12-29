@@ -64,7 +64,7 @@
 
 | 项 | 要求 |
 |----|------|
-| 部署位置 | **隔离环境**，不接入公司内网生产网段（系统当前无认证，见 §8.1） |
+| 部署位置 | **隔离环境**，不接入公司内网生产网段（系统有账号认证但无按项目隔离，见 §8.1） |
 | 模型 | 真实内网模型服务，记录 `LLM_BASE_URL` / `LLM_MODEL` / `LLM_EMBED_MODEL` 到测试记录 |
 | OCR | 真实 PaddleOCR 或视觉模型（**不允许用 Mock OCR**），记录 provider 与实际版本 |
 | 参数 | 全部使用默认配置，除 `SECTION_DEFAULT_WORDS` 外不得为测试单独调参；确需调整须记录 |
@@ -293,37 +293,46 @@
 ```bash
 # 1. 启动服务（隔离环境）
 cp backend/.env.example backend/.env
-# 填入真实模型配置，确认 OCR_PROVIDER=paddle 或 vlm
+# 填入真实模型配置，确认 OCR_PROVIDER=paddle 或 vlm；首次部署请设 ADMIN_INITIAL_PASSWORD
 cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080
 
+# 1.5 登录拿令牌（以下所有接口都要求 Bearer 认证）
+TOKEN=$(curl -s http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"你的密码"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
+AUTH="Authorization: Bearer $TOKEN"
+
 # 2. 确认模型与 OCR 都真的可用（不要跳过）
-curl -s "http://localhost:8080/api/system/health?probe_model=true" | python3 -m json.tool
-curl -s "http://localhost:8080/api/system/ocr" | python3 -m json.tool
+curl -s -H "$AUTH" "http://localhost:8080/api/system/health?probe_model=true" | python3 -m json.tool
+curl -s -H "$AUTH" "http://localhost:8080/api/system/ocr" | python3 -m json.tool
 
 # 3. 入库知识库素材（资质、业绩、方案）
-curl -X POST http://localhost:8080/api/knowledge/documents \
+curl -X POST http://localhost:8080/api/knowledge/documents -H "$AUTH" \
   -F "file=@资质-电子与智能化二级.pdf" -F "category=qualification"
 # ... 逐份上传，确认 chunk_count > 0
 
 # 4. 逐份上传招标文件并记录 tender_id
-curl -X POST http://localhost:8080/api/tenders \
+curl -X POST http://localhost:8080/api/tenders -H "$AUTH" \
   -F "file=@样本01.pdf" -F "name=样本01"
 
 # 5. 导出抽取结果，与 gold set 比对（脚本辅助比对更快）
-curl -s http://localhost:8080/api/tenders/1 | python3 -m json.tool > out_样本01.json
+curl -s -H "$AUTH" http://localhost:8080/api/tenders/1 | python3 -m json.tool > out_样本01.json
 
 # 6. 建项目 → 生成目录 → 批量生成 → 合规校验 → 导出
-curl -X POST http://localhost:8080/api/projects -H "Content-Type: application/json" \
+curl -X POST http://localhost:8080/api/projects -H "$AUTH" -H "Content-Type: application/json" \
   -d '{"tender_id":1,"name":"验收-样本01"}'
-curl -X POST http://localhost:8080/api/projects/1/outline
-curl -X POST http://localhost:8080/api/projects/1/generate-all
-curl -X POST http://localhost:8080/api/projects/1/compliance
-curl -s "http://localhost:8080/api/projects/1/pending-placeholders"
+curl -X POST http://localhost:8080/api/projects/1/outline -H "$AUTH"
+curl -X POST http://localhost:8080/api/projects/1/generate -H "$AUTH"
+curl -X POST http://localhost:8080/api/projects/1/compliance -H "$AUTH"
+curl -s -H "$AUTH" "http://localhost:8080/api/projects/1/pending-placeholders"
 
 # 7. 导出并人工审阅
-curl -X POST "http://localhost:8080/api/projects/1/export?bidder_name=测试公司" -o 标书_样本01.docx
+curl -X POST "http://localhost:8080/api/projects/1/export?bidder_name=测试公司" -H "$AUTH" -o 标书_样本01.docx
 ```
 
+> 更省事的做法是直接跑 `acceptance/scripts/run_acceptance.py`，它内部完成登录、上传、
+> 生成、导出与 gold set 比对，只需 `--username/--password`。
+>
 > 每一步的输出都截图或存档。**验收结论必须能追溯到原始记录**，否则下次复测无法判断是否真的变好了。
 
 ---
@@ -342,9 +351,14 @@ curl -X POST "http://localhost:8080/api/projects/1/export?bidder_name=测试公�
 
 ## 八、已知风险与免责说明（须写入交付文档）
 
-### 8.1 系统当前无认证
-任何能访问端口的人都能读写全部数据。**验收测试必须在隔离环境进行**。
-投产前必须补齐鉴权，否则不建议部署到任何共享网段。
+### 8.1 认证是内网级，且无按项目隔离
+系统已有账号密码 + JWT + 三种角色（admin / editor / viewer），但：
+
+- 任一 `editor` 可读写**全部**项目，没有「只能看自己部门项目」的隔离
+- 无登录失败限流、无操作审计日志、无双因素
+
+因此**验收测试仍应在隔离环境进行**，并确认已改掉初始管理员密码。
+生产部署的加固要求见 [部署指南 · 安全加固清单](DEPLOY.md)。
 
 ### 8.2 AI 判定不可作为责任依据
 合规校验的 `covered/partial/missing` 是**辅助提示**，不是结论。

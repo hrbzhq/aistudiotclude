@@ -22,6 +22,7 @@
 | 模板化导出 | 上传企业自有 Word 模板，在 `{{ content }}` 位置注入正文；封面、页眉页脚、固定格式页由模板决定 |
 | 版本历史 | 每次生成/改写/手工保存自动存版本，可预览与回滚；重建目录前自动存档整本标书 |
 | 企业知识库 | 资质证书、业绩合同、技术方案入库并向量化，支持语义检索 |
+| 认证与权限 | 账号密码登录 + JWT；三种角色（管理员 / 投标专员 / 只读），写操作按角色拦截 |
 
 ## 快速开始
 
@@ -41,6 +42,15 @@ cp backend/.env.example backend/.env
 cd backend
 ../.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8080
 ```
+
+首次启动会自动创建管理员账号，**随机密码只打印一次**，请立即记录：
+
+```bash
+# 也可以固定初始密码（推荐，便于自动化部署）
+ADMIN_INITIAL_PASSWORD='改成你自己的密码' ../.venv/bin/python -m uvicorn app.main:app --port 8080
+```
+
+浏览器打开后先登录。登录后建议立刻「修改密码」。
 
 访问 <http://localhost:8080> 使用界面，<http://localhost:8080/docs> 查看 API 文档。
 
@@ -87,6 +97,7 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 │   │       ├── generator.py     章节生成与改写
 │   │       ├── compliance.py    星号项响应核查
 │   │       ├── history.py       章节版本历史与标书快照
+│   │       ├── auth.py          密码哈希 / JWT / 角色定义
 │   │       ├── exporter.py      正文渲染（标题层级 + 公文版式）
 │   │       └── template.py      导出模板：内置模板生成、上传校验、两阶段渲染
 │   ├── scripts/
@@ -107,6 +118,12 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
+| POST | `/api/auth/login` | 登录，返回 JWT（唯一免登录的业务接口） |
+| GET | `/api/auth/me` | 当前用户 |
+| POST | `/api/auth/password` | 修改自己的密码 |
+| GET/POST | `/api/auth/users` | 用户列表 / 新建（仅管理员） |
+| PATCH/DELETE | `/api/auth/users/{id}` | 改角色、停用、重置密码 / 删除（仅管理员） |
+| GET | `/api/ping` | 存活探针（免登录，供容器 healthcheck） |
 | GET | `/api/system/health?probe_model=true` | 健康检查，探测模型服务与 OCR 能力 |
 | GET | `/api/system/ocr` | 查看当前生效的 OCR 提供方 |
 | POST | `/api/knowledge/documents` | 上传知识库文档（multipart） |
@@ -141,6 +158,19 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
    装订顺序仍需按招标文件逐项核对。
 4. **OCR 缺口会被显式告警，不能忽略**。扫描页识别失败时，招标详情页会出现橙色「识别提示」横幅，
    列出具体页码。这些页里可能就藏着星号项，务必对照原件人工补看。
+
+## 权限模型
+
+| 角色 | 读 | 写 | 用户管理 |
+|------|----|----|---------|
+| `admin` 管理员 | ✅ | ✅ | ✅ |
+| `editor` 投标专员 | ✅ | ✅ | ❌ |
+| `viewer` 只读 | ✅ | ❌ | ❌ |
+
+「写」按 HTTP 方法判定：`GET/HEAD/OPTIONS` 视为读，其余视为写。这样只需一个依赖挂到全部业务路由，
+不必逐个端点标注，漏标的概率最低。
+
+停用账号或调整角色会**立即生效**——每次请求都以数据库里的当前状态为准，不信任令牌里写入的旧角色。
 
 ## 用企业自己的 Word 模板导出
 

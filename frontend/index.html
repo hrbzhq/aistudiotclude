@@ -19,17 +19,74 @@
       <span class="dot" id="health-dot"></span>
       <span id="health-text">检测中…</span>
     </div>
+    <div class="userbox" id="userbox" hidden>
+      <span id="user-label"></span>
+      <button id="btn-change-password" class="ghost">修改密码</button>
+      <button id="btn-logout" class="ghost">退出</button>
+    </div>
   </header>
+
+  <!-- ==================== 登录 ==================== -->
+  <div class="login-overlay" id="login-overlay" hidden>
+    <form class="login-card" id="login-form">
+      <h2>登录</h2>
+      <p class="hint">商务智能体 · 私有化标书生成平台</p>
+      <label>
+        用户名
+        <input id="login-username" type="text" autocomplete="username" required />
+      </label>
+      <label>
+        密码
+        <input id="login-password" type="password" autocomplete="current-password" required />
+      </label>
+      <p class="login-error" id="login-error"></p>
+      <button type="submit" class="primary" id="btn-login">登录</button>
+    </form>
+  </div>
 
   <div class="layout">
     <nav class="sidebar">
       <button class="nav-item active" data-view="knowledge">知识库</button>
       <button class="nav-item" data-view="tender">招标解析</button>
       <button class="nav-item" data-view="project">标书生成</button>
+      <button class="nav-item admin-only" data-view="users" hidden>用户管理</button>
       <a class="nav-item doc-link" href="/docs" target="_blank" rel="noopener">API 文档</a>
     </nav>
 
     <main class="content">
+      <!-- ==================== 用户管理 ==================== -->
+      <section class="view" id="view-users">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>用户管理</h2>
+            <span class="hint" id="users-stats"></span>
+          </div>
+          <form class="upload-row" id="user-form">
+            <input id="new-username" type="text" placeholder="用户名（登录用）" required />
+            <input id="new-display-name" type="text" placeholder="显示姓名" />
+            <input id="new-password" type="password" placeholder="初始密码（至少 8 位）" required />
+            <select id="new-role">
+              <option value="editor">投标专员（可读写）</option>
+              <option value="viewer">只读</option>
+              <option value="admin">管理员</option>
+            </select>
+            <button type="submit" class="primary">新建用户</button>
+          </form>
+          <p class="hint">新建用户首次登录时需要修改密码。系统至少保留一个启用状态的管理员。</p>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>全部用户</h3></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>用户名</th><th>姓名</th><th>角色</th><th>状态</th><th>最近登录</th><th>操作</th></tr>
+              </thead>
+              <tbody id="users-list"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== 知识库 ==================== -->
       <section class="view active" id="view-knowledge">
         <div class="panel">

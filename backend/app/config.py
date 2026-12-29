@@ -54,6 +54,18 @@ class Settings(BaseSettings):
     ocr_vlm_model: str = ""
     ocr_vlm_timeout: int = 300
 
+    # ---------- 认证与权限 ----------
+    # JWT 签名密钥。留空则首次启动自动生成并写入 data/.secret_key，重启后沿用
+    auth_secret: str = ""
+    # 登录令牌有效期（分钟）
+    auth_token_ttl_minutes: int = 720
+    # 首次启动创建的管理员账号
+    admin_username: str = "admin"
+    # 留空则自动生成随机密码并打印到日志（仅首次创建时）
+    admin_initial_password: str = ""
+    # 是否强制登录。仅用于本地调试，生产环境不要关闭
+    auth_enabled: bool = True
+
     @property
     def db_path(self) -> Path:
         return self.data_dir / "app.db"

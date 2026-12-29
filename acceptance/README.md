@@ -13,9 +13,12 @@ python acceptance/scripts/generate_dataset.py --clean
 # 2. 启动服务（另开终端）
 cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080
 
-# 3. 跑流程
-python acceptance/scripts/run_acceptance.py --mode pipeline      # 无模型时：只验流程
-python acceptance/scripts/run_acceptance.py --mode acceptance    # 接真模型后：算指标并判定
+# 3. 跑流程（服务端已启用认证，会先登录）
+python acceptance/scripts/run_acceptance.py --mode pipeline     # 无模型时：只验流程
+python acceptance/scripts/run_acceptance.py --mode acceptance   # 接真模型后：算指标并判定
+
+# 账号密码默认 admin / Admin@12345，与部署时设的不同就显式指定：
+#   --username admin --password 你的密码
 ```
 
 报告写到 `acceptance/report/report_<时间戳>.md` 与 `.json`。

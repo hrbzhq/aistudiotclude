@@ -132,6 +132,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="http://127.0.0.1:8099")
     ap.add_argument("--tmp", default="/tmp/smoke")
+    ap.add_argument("--username", default="admin")
+    ap.add_argument("--password", default="Admin@12345")
     args = ap.parse_args()
 
     base = args.base.rstrip("/")
@@ -139,6 +141,17 @@ def main() -> int:
     tmp.mkdir(parents=True, exist_ok=True)
 
     client = httpx.Client(base_url=base, timeout=180.0)
+
+    print("0) 登录")
+    resp = client.post("/api/auth/login", json={"username": args.username, "password": args.password})
+    if resp.status_code == 401:
+        print("   登录失败：请用 --username/--password 指定有效账号")
+        print("   提示：首次启动的管理员密码见服务端日志，或通过 ADMIN_INITIAL_PASSWORD 配置")
+        return 1
+    resp.raise_for_status()
+    token = resp.json()["access_token"]
+    client.headers["Authorization"] = f"Bearer {token}"
+    print(f"   OK，账号 {args.username}（{resp.json()['user']['role']}）")
 
     print("1) 健康检查")
     health = client.get("/api/system/health", params={"probe_model": True}).json()

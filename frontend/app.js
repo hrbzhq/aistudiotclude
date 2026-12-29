@@ -8,11 +8,72 @@ const state = {
   projectId: null,
   sectionId: null,
   sections: [],
+  user: null,
 };
+
+/* ---------------- 认证 ---------------- */
+const TOKEN_KEY = "bid_token";
+
+const getToken = () => localStorage.getItem(TOKEN_KEY) || "";
+const setToken = (token) => localStorage.setItem(TOKEN_KEY, token);
+const clearToken = () => localStorage.removeItem(TOKEN_KEY);
+
+function showLogin(message = "") {
+  $("#login-overlay").hidden = false;
+  $("#userbox").hidden = true;
+  $("#login-error").textContent = message;
+  setTimeout(() => $("#login-username")?.focus(), 50);
+}
+
+function hideLogin() {
+  $("#login-overlay").hidden = true;
+}
+
+function applyUser(user) {
+  state.user = user;
+  $("#userbox").hidden = false;
+  const roleLabel = { admin: "管理员", editor: "投标专员", viewer: "只读" }[user.role] || user.role;
+  $("#user-label").textContent = `${user.display_name || user.username}（${roleLabel}）`;
+  $$(".admin-only").forEach((el) => { el.hidden = user.role !== "admin"; });
+
+  if (user.must_change_password) {
+    setTimeout(() => toast("这是初始密码，请尽快修改", true), 400);
+  }
+}
+
+async function login(username, password) {
+  const resp = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.detail || "登录失败");
+  setToken(data.access_token);
+  hideLogin();
+  applyUser(data.user);
+  return data.user;
+}
+
+function logout() {
+  clearToken();
+  state.user = null;
+  showLogin("已退出登录");
+}
 
 /* ---------------- 工具 ---------------- */
 async function api(path, options = {}) {
-  const resp = await fetch(path, options);
+  const headers = { ...(options.headers || {}) };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const resp = await fetch(path, { ...options, headers });
+
+  if (resp.status === 401) {
+    clearToken();
+    showLogin("登录已失效，请重新登录");
+    throw new Error("登录已失效");
+  }
   if (!resp.ok) {
     let message = `${resp.status} ${resp.statusText}`;
     try {
@@ -62,6 +123,7 @@ $$(".nav-item[data-view]").forEach((btn) => {
     if (btn.dataset.view === "knowledge") loadKnowledge();
     if (btn.dataset.view === "tender") loadTenders();
     if (btn.dataset.view === "project") loadProjects();
+    if (btn.dataset.view === "users") loadUsers();
   });
 });
 
@@ -772,8 +834,168 @@ async function loadSnapshots() {
   }
 }
 
+/* ---------------- 用户管理（仅管理员） ---------------- */
+const ROLE_LABEL = { admin: "管理员", editor: "投标专员", viewer: "只读" };
+
+$("#user-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {
+    username: $("#new-username").value.trim(),
+    display_name: $("#new-display-name").value.trim(),
+    password: $("#new-password").value,
+    role: $("#new-role").value,
+  };
+  try {
+    await api("/api/auth/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    $("#user-form").reset();
+    toast(`已创建用户 ${body.username}`);
+    await loadUsers();
+  } catch (err) {
+    toast(`创建失败：${err.message}`, true);
+  }
+});
+
+async function loadUsers() {
+  try {
+    const users = await api("/api/auth/users");
+    $("#users-stats").textContent = `共 ${users.length} 人`;
+    $("#users-list").innerHTML = users.map((u) => `<tr>
+      <td>${esc(u.username)}</td>
+      <td>${esc(u.display_name || "-")}</td>
+      <td>
+        <select data-role-user="${u.id}">
+          ${["admin", "editor", "viewer"].map((r) =>
+            `<option value="${r}"${r === u.role ? " selected" : ""}>${ROLE_LABEL[r]}</option>`).join("")}
+        </select>
+      </td>
+      <td>${u.is_active ? "启用" : "<span class='muted'>已停用</span>"}</td>
+      <td>${fmtTime(u.last_login_at)}</td>
+      <td>
+        <button data-toggle-user="${u.id}" data-active="${u.is_active}">${u.is_active ? "停用" : "启用"}</button>
+        <button data-reset-user="${u.id}">重置密码</button>
+      </td>
+    </tr>`).join("");
+
+    $$("[data-role-user]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        try {
+          await api(`/api/auth/users/${sel.dataset.roleUser}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ role: sel.value }),
+          });
+          toast("角色已更新");
+          await loadUsers();
+        } catch (err) {
+          toast(`更新失败：${err.message}`, true);
+          await loadUsers();
+        }
+      });
+    });
+
+    $$("[data-toggle-user]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const active = btn.dataset.active === "true";
+        try {
+          await api(`/api/auth/users/${btn.dataset.toggleUser}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ is_active: !active }),
+          });
+          toast(active ? "已停用该账号" : "已启用该账号");
+          await loadUsers();
+        } catch (err) {
+          toast(`操作失败：${err.message}`, true);
+        }
+      });
+    });
+
+    $$("[data-reset-user]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pwd = prompt("输入新密码（至少 8 位），用户下次登录须修改：");
+        if (!pwd) return;
+        try {
+          await api(`/api/auth/users/${btn.dataset.resetUser}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: pwd }),
+          });
+          toast("密码已重置");
+        } catch (err) {
+          toast(`重置失败：${err.message}`, true);
+        }
+      });
+    });
+  } catch (err) {
+    toast(`加载用户列表失败：${err.message}`, true);
+  }
+}
+
+/* ---------------- 登录 / 退出 ---------------- */
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#btn-login");
+  btn.disabled = true;
+  try {
+    await login($("#login-username").value.trim(), $("#login-password").value);
+    $("#login-password").value = "";
+    $("#login-error").textContent = "";
+    startApp();
+  } catch (err) {
+    $("#login-error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#btn-logout").addEventListener("click", () => logout());
+
+$("#btn-change-password").addEventListener("click", async () => {
+  const oldPassword = prompt("请输入当前密码：");
+  if (!oldPassword) return;
+  const newPassword = prompt("请输入新密码（至少 8 位）：");
+  if (!newPassword) return;
+  try {
+    await api("/api/auth/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+    });
+    toast("密码已修改，请重新登录");
+    logout();
+  } catch (err) {
+    toast(`修改失败：${err.message}`, true);
+  }
+});
+
 /* ---------------- 启动 ---------------- */
-checkHealth();
-loadKnowledge();
-loadTemplates();
-setInterval(checkHealth, 60000);
+let appStarted = false;
+
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
+  checkHealth();
+  loadKnowledge();
+  loadTemplates();
+  setInterval(checkHealth, 60000);
+}
+
+async function bootstrap() {
+  if (!getToken()) {
+    showLogin();
+    return;
+  }
+  try {
+    const user = await api("/api/auth/me");
+    applyUser(user);
+    startApp();
+  } catch {
+    // api() 已经在 401 时弹出登录框
+  }
+}
+
+bootstrap();
