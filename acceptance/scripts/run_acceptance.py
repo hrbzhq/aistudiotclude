@@ -323,7 +323,7 @@ def main() -> int:
             print(f"   合规: 覆盖 {report.get('covered')} / 部分 {report.get('partial')} / 缺失 {report.get('missing')}")
 
             pending = client.get(f"/api/projects/{project_id}/pending-placeholders").json()
-            print(f"   待补充占位: {pending.get('total', 0)} 处")
+            print(f"   待补充占位: {pending.get('count', 0)} 处")
 
             sample_result.update({
                 "project_id": project_id,
@@ -331,7 +331,7 @@ def main() -> int:
                 "sections_filled": len(filled),
                 "compliance": {"covered": report.get("covered"), "partial": report.get("partial"),
                                "missing": report.get("missing")},
-                "pending_placeholders": pending.get("total", 0),
+                "pending_placeholders": pending.get("count", 0),
             })
 
             # 导出
