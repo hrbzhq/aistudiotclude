@@ -485,3 +485,26 @@ button.export { background: #16a34a; border-color: #16a34a; color: #fff; }
 .data-table th { color: var(--muted); font-weight: 500; }
 .data-table td button { padding: 3px 9px; font-size: 12px; margin-right: 4px; }
 .data-table .muted { color: var(--muted); }
+
+/* 事实核对：无出处事实已被遮罩为待补充 */
+.fact-bar {
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(240, 180, 60, 0.12);
+  border: 1px solid rgba(240, 180, 60, 0.45);
+  color: var(--warn, #b8860b);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.fact-bar .fact-hint { display: block; color: var(--muted); font-size: 12px; }
+
+.ol-item .badge-warn {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: rgba(240, 180, 60, 0.2);
+  color: var(--warn, #b8860b);
+  font-size: 11px;
+}

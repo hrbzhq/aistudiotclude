@@ -66,6 +66,14 @@ class Settings(BaseSettings):
     # 是否强制登录。仅用于本地调试，生产环境不要关闭
     auth_enabled: bool = True
 
+    # ==================== 事实核对 ====================
+    # 生成后自动核对金额/日期/证书编号/百分比是否有出处
+    fact_check_enabled: bool = True
+    # 无出处的事实自动换成【待补充】占位（关闭则只在导出时拦截，交由人工处理）
+    fact_auto_mask: bool = True
+    # 存在未处理的疑似编造事实时拒绝导出
+    fact_block_export: bool = True
+
     @property
     def db_path(self) -> Path:
         return self.data_dir / "app.db"

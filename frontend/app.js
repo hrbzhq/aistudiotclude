@@ -425,15 +425,44 @@ async function openProject(id) {
 
 function renderOutline() {
   $("#outline-list").innerHTML = state.sections.length
-    ? state.sections.map((s) => `<div class="ol-item ${s.level > 1 ? "lv2" : ""}
+    ? state.sections.map((s) => {
+      const facts = factItems(s);
+      const badge = facts.length
+        ? `<span class="badge-warn" title="有 ${facts.length} 处事实在素材中找不到出处，已遮罩为待补充">⚠${facts.length}</span>`
+        : "";
+      return `<div class="ol-item ${s.level > 1 ? "lv2" : ""}
         ${s.id === state.sectionId ? "active" : ""}" data-section="${s.id}">
-        <span class="dot-mark ${s.status}"></span>${esc(s.title)}
-      </div>`).join("")
+        <span class="dot-mark ${s.status}"></span>${esc(s.title)}${badge}
+      </div>`;
+    }).join("")
     : `<div class="hint" style="padding:10px">暂无章节</div>`;
 
   $$("[data-section]").forEach((el) => {
     el.addEventListener("click", () => selectSection(Number(el.dataset.section)));
   });
+}
+
+function factItems(section) {
+  try {
+    const items = JSON.parse(section.fact_warnings || "[]");
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+function renderSectionFacts(section) {
+  const bar = $("#section-facts");
+  const facts = factItems(section);
+  if (!facts.length) {
+    bar.hidden = true;
+    bar.textContent = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.innerHTML = `⚠ 本章有 <b>${facts.length}</b> 处事实在素材中找不到出处，已替换为「待补充」：
+    ${facts.map((f) => `${esc(f.type)}「${esc(f.value)}」`).join("、")}
+    <span class="fact-hint">请核对原件后手工改写，或先把证明材料补进知识库再重新生成。</span>`;
 }
 
 function selectSection(id) {
@@ -447,6 +476,7 @@ function selectSection(id) {
     ? `关联要求：${section.requirement_refs}`
     : "无强制绑定要求";
   $("#section-intent").textContent = section.intent || "";
+  renderSectionFacts(section);
   renderOutline();
 }
 

@@ -325,10 +325,19 @@ curl -X POST http://localhost:8080/api/projects/1/outline -H "$AUTH"
 curl -X POST http://localhost:8080/api/projects/1/generate -H "$AUTH"
 curl -X POST http://localhost:8080/api/projects/1/compliance -H "$AUTH"
 curl -s -H "$AUTH" "http://localhost:8080/api/projects/1/pending-placeholders"
+curl -s -H "$AUTH" "http://localhost:8080/api/projects/1/fact-check" | python3 -m json.tool
 
 # 7. 导出并人工审阅
 curl -X POST "http://localhost:8080/api/projects/1/export?bidder_name=测试公司" -H "$AUTH" -o 标书_样本01.docx
 ```
+
+> **读「疑似幻觉 0 处」时务必看清它为什么是 0。**
+> 系统在生成后会做事实核对，把「素材里没有出处的金额/编号/日期」直接换成 `【待补充】`。
+> 所以验收脚本的幻觉数天然是 0——这不代表模型变老实了，
+> 而是编造已被转成占位。真正要盯的是 **待补充占位数量**：
+> 占位过多说明知识库素材不足以支撑写作，需要补素材，而不是放宽标准。
+> 想评估模型原始的编造倾向，把 `FACT_AUTO_MASK=false` 再跑一轮，
+> 那时 `疑似幻觉` 才会接近模型的真实行为，且导出会被 409 拦住。
 
 > 更省事的做法是直接跑 `acceptance/scripts/run_acceptance.py`，它内部完成登录、上传、
 > 生成、导出与 gold set 比对，只需 `--username/--password`。

@@ -119,6 +119,8 @@ class SectionOut(BaseModel):
     word_count: int
     status: str
     error: str = ""
+    # 事实核对结果（JSON 字符串，前端解析）：无出处的事实及其原值
+    fact_warnings: str = ""
 
     model_config = {"from_attributes": True}
 

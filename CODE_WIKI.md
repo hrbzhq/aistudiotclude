@@ -321,6 +321,37 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 **为什么每次查库**：停用账号、改角色必须立即生效。若信令牌，一个离职员工的令牌
 在有效期内仍能改标书。
 
+### 4.13 事实核对 [factcheck.py](file:///workspace/backend/app/services/factcheck.py)
+
+生成后对正文做一次**确定性**核对：金额 / 日期 / 证书编号 / 百分比必须在
+「知识库切片 + 招标原文」里找得到，否则判为无出处，默认遮罩成 `【待补充】`。
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [FACT_PATTERNS](file:///workspace/backend/app/services/factcheck.py#L51-L56) | L51 | 四类事实的正则。**验收脚本直接 import 这一份**，避免运行期与验收期两套口径 |
+| [norm()](file:///workspace/backend/app/services/factcheck.py#L59-L61) | L59 | 全角转半角、去标点空白、转小写 |
+| [build_corpus()](file:///workspace/backend/app/services/factcheck.py#L64-L72) | L64 | 事实边界 = 全部 `KnowledgeChunk.text` + `Tender.raw_text` |
+| [scan()](file:///workspace/backend/app/services/factcheck.py#L75-L95) | L75 | 列出无出处的事实；先剔除占位符内容，再把 token 与语料比对 |
+| [mask()](file:///workspace/backend/app/services/factcheck.py#L98-L127) | L98 | 按匹配区间替换成占位，保留原值便于人工核对 |
+| [apply()](file:///workspace/backend/app/services/factcheck.py#L130-L155) | L130 | 单章入口：命中即遮罩并写 `fact_warnings`；关闭遮罩时只记录，交给导出闸门 | 
+| [apply_project()](file:///workspace/backend/app/services/factcheck.py#L158-L169) | L158 | 整本重跑（改配置后补跑历史数据） |
+| [unhandled()](file:///workspace/backend/app/services/factcheck.py#L182-L189) | L182 | 未处理的事实清单，导出闸门用 |
+
+接线点：`api/project.py` 的 `generate_section` / `rewrite_section` / `update_section`，
+以及 `jobs.generate_all_job`（批量生成时 `build_corpus` 只算一次）。
+
+**为什么不用 prompt 解决**：模型「不编造」是概率问题，而标书里的假金额是法律风险。
+这道闸的意义是把「相信模型」换成「可判定的比对 + 可以在导出前数出来的待办」。
+
+**为什么要保留原值**：遮罩不是删除，是转人工。占位里写清「原写 486 万元，素材中无出处」，
+业务人员才能判断是「素材缺失」还是「模型写错」。
+
+### 4.14 导出闸门
+
+`api/project.py` 的 `export_project` 在 `FACT_BLOCK_EXPORT=true` 且
+`factcheck.unhandled(project)` 非空时返回 409，列出章节与数值；
+`force=true` 显式放行。自动遮罩开启时 unhandled 恒为空，闸门不会误伤正常导出。
+
 ---
 
 ## 五、API 层

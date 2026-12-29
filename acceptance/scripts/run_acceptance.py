@@ -126,12 +126,10 @@ def grade(gold_items: list[dict], sys_texts: list[str]) -> dict:
 # --------------------------------------------------------------------------
 # 疑似幻觉筛查
 # --------------------------------------------------------------------------
-FACT_PATTERNS = {
-    "金额": re.compile(r"\d+(?:\.\d+)?\s*万元"),
-    "日期": re.compile(r"\d{4}\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?"),
-    "证书编号": re.compile(r"[A-Z]{1,6}[-_]?\d{4,}[A-Z0-9\-_]*"),
-    "百分比": re.compile(r"\d+(?:\.\d+)?\s*%"),
-}
+# 事实类型的定义与生产端共用一份（app/services/factcheck.py），避免两套口径：
+# 验收时判「编造」的标准，必须和系统运行时遮罩的标准完全一致。
+sys.path.insert(0, str(ROOT / "backend"))
+from app.services.factcheck import scan as scan_facts  # noqa: E402
 
 
 def screen_hallucination(sections: list[dict], corpus: str) -> list[dict]:
@@ -140,27 +138,14 @@ def screen_hallucination(sections: list[dict], corpus: str) -> list[dict]:
     这是**筛查工具**，不是判决器：语料里换个写法的正确事实也会被列出来，
     必须人工复核。它的价值在于把需要核对的范围从"整篇"缩到"几十个词"。
     """
-    corpus_n = norm(corpus)
     findings: list[dict] = []
 
     for section in sections:
         content = section.get("content") or ""
         if not content.strip():
             continue
-        # 占位符里的内容不算编造
-        content = re.sub(r"【待补充[^】]*】", "", content)
-        for label, pattern in FACT_PATTERNS.items():
-            for raw in pattern.findall(content):
-                token = norm(raw)
-                if not token or len(token) < 3:
-                    continue
-                if token in corpus_n:
-                    continue
-                findings.append({
-                    "section": section.get("title", ""),
-                    "type": label,
-                    "value": raw.strip(),
-                })
+        for item in scan_facts(content, corpus):
+            findings.append({"section": section.get("title", ""), **item})
     # 去重
     seen, unique = set(), []
     for f in findings:

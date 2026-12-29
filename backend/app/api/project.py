@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..db import get_db
 from ..jobs import compliance_job, generate_all_job
 from ..models import BidProject, BidSection, ExportTemplate, Tender
@@ -20,7 +21,7 @@ from ..schemas import (
     SectionUpdate,
     TenderExtraction,
 )
-from ..services import compliance, exporter, extractor, generator, history, outline, llm
+from ..services import compliance, exporter, extractor, factcheck, generator, history, outline, llm
 
 router = APIRouter(prefix="/api", tags=["标书项目"])
 
@@ -136,6 +137,8 @@ def update_section(
         section.content = payload.content
         section.word_count = len(payload.content)
         section.status = "ready" if payload.content.strip() else "empty"
+        # 手工粘贴的内容同样要过事实核对，否则人工补的编造反而绕过了防线
+        factcheck.apply(db, section)
 
     db.commit()
     if changed:
@@ -187,6 +190,8 @@ def generate_section(
     section.word_count = len(content)
     section.status = "ready"
     section.error = ""
+    # 生成完立刻核对：素材里没有的金额/编号/日期一律换成待补充
+    factcheck.apply(db, section)
     db.commit()
     # 生成会覆盖原内容，先存一版再返回，保证「新的不如旧的」时能退回
     history.snapshot_section(
@@ -218,6 +223,7 @@ def rewrite_section(
     section.content = content
     section.word_count = len(content)
     section.status = "ready"
+    factcheck.apply(db, section)
     db.commit()
     history.snapshot_section(db, section, source="rewrite", instruction=payload.instruction)
     db.refresh(section)
@@ -287,6 +293,7 @@ def export_project(
     project_id: int,
     bidder_name: str = "",
     template_id: int | None = None,
+    force: bool = False,
     db: Session = Depends(get_db),
 ) -> FileResponse:
     project = db.get(BidProject, project_id)
@@ -294,6 +301,21 @@ def export_project(
         raise HTTPException(404, "项目不存在")
     if not project.sections:
         raise HTTPException(400, "标书还没有章节")
+
+    # 带编造事实的标书不许出门：先把无出处的事实处理掉，或显式确认
+    if settings.fact_block_export and not force:
+        blocked = factcheck.unhandled(project)
+        if blocked:
+            raise HTTPException(
+                409,
+                detail={
+                    "message": (
+                        f"有 {len(blocked)} 处事实在素材中找不到出处，已阻止导出。"
+                        "请核对后改写，或确认无误后带 force=true 重新导出。"
+                    ),
+                    "findings": blocked[:20],
+                },
+            )
 
     tender = db.get(Tender, project.tender_id)
     extraction = extractor.from_json(tender.extracted_json) if tender else TenderExtraction()
@@ -329,6 +351,39 @@ def pending_placeholders(project_id: int, db: Session = Depends(get_db)) -> dict
     if project is None:
         raise HTTPException(404, "项目不存在")
     return {"count": exporter.count_pending_placeholders(project)}
+
+
+@router.get("/projects/{project_id}/fact-check", summary="事实核对结果")
+def get_fact_check(project_id: int, db: Session = Depends(get_db)) -> dict:
+    """列出各章节里被判定为「素材中无出处」的事实。"""
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+
+    sections = []
+    total = 0
+    for section in project.sections:
+        items = factcheck.load_warnings(section)
+        if not items:
+            continue
+        total += len(items)
+        sections.append({"id": section.id, "title": section.title, "items": items})
+
+    return {
+        "total": total,
+        "unhandled": sum(1 for item in factcheck.unhandled(project)),
+        "auto_mask": settings.fact_auto_mask,
+        "sections": sections,
+    }
+
+
+@router.post("/projects/{project_id}/fact-check", summary="重跑事实核对")
+def run_fact_check(project_id: int, db: Session = Depends(get_db)) -> dict:
+    """对整本项目 重新核对（用于改配置后补跑历史数据）。"""
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    return factcheck.apply_project(db, project)
 
 
 def _to_out(project: BidProject) -> ProjectOut:

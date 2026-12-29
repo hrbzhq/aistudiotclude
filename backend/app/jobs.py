@@ -11,7 +11,7 @@ import logging
 
 from .db import SessionLocal
 from .models import BidProject, BidSection, KnowledgeDoc, Tender
-from .services import compliance, extractor, generator, history, knowledge, parser
+from .services import compliance, extractor, factcheck, generator, history, knowledge, parser
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +78,8 @@ def generate_all_job(project_id: int, words: int | None = None) -> None:
 
         extraction = extractor.from_json(project.tender.extracted_json)
         pending = [s for s in project.sections if not s.content.strip()]
+        # 语料只算一次，18 章不必重复拼知识库
+        corpus = factcheck.build_corpus(db, project)
 
         for section in pending:
             try:
@@ -91,6 +93,7 @@ def generate_all_job(project_id: int, words: int | None = None) -> None:
                 section.word_count = len(content)
                 section.status = "ready"
                 section.error = ""
+                factcheck.apply(db, section, corpus)
                 db.commit()
                 history.snapshot_section(db, section, source="generate")
             except Exception as exc:

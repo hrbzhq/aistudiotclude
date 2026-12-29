@@ -118,6 +118,8 @@ class BidSection(Base):
     # empty / generating / ready / failed
     status: Mapped[str] = mapped_column(String(16), default="empty", index=True)
     error: Mapped[str] = mapped_column(Text, default="")
+    # 事实核对结果（JSON 数组）：正文里找不到出处的事实，默认已遮罩为待补充占位
+    fact_warnings: Mapped[str] = mapped_column(Text, default="")
 
     project: Mapped[BidProject] = relationship(back_populates="sections")
     versions: Mapped[list["SectionVersion"]] = relationship(cascade="all, delete-orphan")

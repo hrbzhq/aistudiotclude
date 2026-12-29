@@ -37,6 +37,7 @@ def get_db() -> Iterator[Session]:
 # 避免升级版本后老库直接报 "no such column"。
 _LATE_COLUMNS: dict[str, dict[str, str]] = {
     "tenders": {"parse_warning": "TEXT DEFAULT ''"},
+    "bid_sections": {"fact_warnings": "TEXT DEFAULT ''"},
 }
 
 
