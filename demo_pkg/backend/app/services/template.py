@@ -1,0 +1,389 @@
+"""标书导出模板：企业自有 Word 模板的存储、校验与渲染。
+
+渲染分两阶段，不使用 docxtpl 的 Subdoc 接口（该接口依赖 docxcompose 的组合逻辑，
+API 在新版本上不兼容，会直接抛异常）：
+
+  阶段一  docxtpl 渲染标量变量（项目名称、招标人、日期…）
+          正文占位符 {{ content }} 被替换成一个唯一锚点字符串
+  阶段二  python-docx 在锚点位置注入生成好的正文文档
+
+注意：docxcompose 仍是 docxtpl 的间接依赖（import docxtpl 时会被加载），
+但我们不再调用它，渲染链路不经过它。
+
+好处：正文的 Heading 1/2 样式由我们完全掌控，Word 目录域能正常抓到页码，
+模板作者只需要在需要放正文的地方写一个 {{ content }}。
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from datetime import date
+from pathlib import Path
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Pt
+from docxtpl import DocxTemplate
+
+from ..config import settings
+from ..models import BidProject
+from ..schemas import TenderExtraction
+
+logger = logging.getLogger(__name__)
+
+# 正文注入锚点。必须是正常文本，且几乎不可能出现在真实文档里
+BODY_MARKER = "__BID_BODY_ANCHOR__"
+
+BODY_FONT_CN = "宋体"
+HEADING_FONT_CN = "黑体"
+LATIN_FONT = "Times New Roman"
+
+# 模板里可直接使用的变量，供前端提示与上传校验
+TEMPLATE_VARIABLES: dict[str, str] = {
+    "project_name": "项目名称",
+    "project_code": "项目编号",
+    "tenderer": "招标人",
+    "agency": "代理机构",
+    "budget": "项目预算",
+    "bid_deadline": "投标截止时间",
+    "bid_bond": "投标保证金",
+    "bidder_name": "投标单位全称",
+    "date": "生成日期",
+    "section_count": "章节数",
+    "word_count": "正文字数",
+    "content": "正文（必填，单独一段 {{ content }}）",
+    "by_title": "按章节标题取正文，如 {{ by_title[\"1.1 投标函\"] }}",
+    "sections": "章节列表（高级，可用于自定义循环）",
+}
+
+_JINJA_VAR = re.compile(r"\{\{\s*([a-zA-Z_][\w]*)")
+_JINJA_LOOP = re.compile(r"\{%\s*(?:for|if)\s+([a-zA-Z_][\w]*)")
+
+
+# --------------------------------------------------------------------------
+# 默认模板
+# --------------------------------------------------------------------------
+def ensure_default_template() -> Path:
+    """首次启动时生成内置默认模板（含封面、目录域、正文锚点、页脚页码）。"""
+    settings.template_dir.mkdir(parents=True, exist_ok=True)
+    target = settings.template_dir / "default_bid.docx"
+    if target.exists():
+        return target
+
+    doc = Document()
+    for section in doc.sections:
+        section.top_margin = Cm(2.54)
+        section.bottom_margin = Cm(2.54)
+        section.left_margin = Cm(3.17)
+        section.right_margin = Cm(3.17)
+
+    _setup_styles(doc)
+
+    # ---- 封面 ----
+    _blank(doc, 4)
+    _centered(doc, "{{ project_name }}", Pt(26), bold=True, cn_font=HEADING_FONT_CN)
+    _centered(doc, "投 标 文 件", Pt(22), bold=True, cn_font=HEADING_FONT_CN)
+    _blank(doc, 6)
+
+    for label, value in (
+        ("项目编号", "{{ project_code }}"),
+        ("招 标 人", "{{ tenderer }}"),
+        ("投 标 人", "{{ bidder_name }}"),
+        ("日    期", "{{ date }}"),
+    ):
+        para = doc.add_paragraph()
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        _set_font(para.add_run(f"{label}："), Pt(14), bold=True, cn_font=HEADING_FONT_CN)
+        _set_font(para.add_run(value), Pt(14))
+
+    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+    # ---- 目录（域代码，打开后 Ctrl+A → F9 生成页码）----
+    _centered(doc, "目  录", Pt(18), bold=True, cn_font=HEADING_FONT_CN)
+    _add_toc_field(doc)
+
+    doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+
+    # ---- 正文锚点 ----
+    doc.add_paragraph("{{ content }}")
+
+    _add_page_number_footer(doc)
+    doc.save(str(target))
+    logger.info("已生成内置标书模板: %s", target)
+    return target
+
+
+def _setup_styles(doc: Document) -> None:
+    normal = doc.styles["Normal"]
+    normal.font.name = LATIN_FONT
+    normal.font.size = Pt(12)
+    normal.element.rPr.rFonts.set(qn("w:eastAsia"), BODY_FONT_CN)
+    normal.paragraph_format.line_spacing = 1.5
+
+    for level, size in ((1, Pt(16)), (2, Pt(14))):
+        name = f"Heading {level}"
+        if name not in [s.name for s in doc.styles]:
+            continue
+        style = doc.styles[name]
+        style.font.name = LATIN_FONT
+        style.font.size = size
+        style.font.bold = True
+        style.element.rPr.rFonts.set(qn("w:eastAsia"), HEADING_FONT_CN)
+
+
+def _set_font(run, size: Pt, *, bold: bool = False, cn_font: str = BODY_FONT_CN) -> None:
+    run.font.size = size
+    run.font.bold = bold
+    run.font.name = LATIN_FONT
+    rpr = run._element.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.append(rfonts)
+    rfonts.set(qn("w:eastAsia"), cn_font)
+    rfonts.set(qn("w:ascii"), LATIN_FONT)
+    rfonts.set(qn("w:hAnsi"), LATIN_FONT)
+
+
+def _blank(doc: Document, count: int) -> None:
+    for _ in range(count):
+        doc.add_paragraph()
+
+
+def _centered(doc: Document, text: str, size: Pt, *, bold: bool = False, cn_font: str = BODY_FONT_CN):
+    para = doc.add_paragraph()
+    para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    _set_font(para.add_run(text), size, bold=bold, cn_font=cn_font)
+    return para
+
+
+def _add_toc_field(doc: Document) -> None:
+    para = doc.add_paragraph()
+    run = para.add_run()
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = r'TOC \o "1-2" \h \z \u'
+    sep = OxmlElement("w:fldChar")
+    sep.set(qn("w:fldCharType"), "separate")
+    hint = OxmlElement("w:t")
+    hint.text = "右键此处 → 更新域，即可生成带页码的目录"
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    for node in (begin, instr, sep, hint, end):
+        run._element.append(node)
+
+
+def _add_page_number_footer(doc: Document) -> None:
+    for section in doc.sections:
+        para = section.footer.paragraphs[0] if section.footer.paragraphs else section.footer.add_paragraph()
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = para.add_run()
+        begin = OxmlElement("w:fldChar")
+        begin.set(qn("w:fldCharType"), "begin")
+        instr = OxmlElement("w:instrText")
+        instr.set(qn("xml:space"), "preserve")
+        instr.text = "PAGE"
+        end = OxmlElement("w:fldChar")
+        end.set(qn("w:fldCharType"), "end")
+        for node in (begin, instr, end):
+            run._element.append(node)
+        _set_font(run, Pt(10))
+
+
+# --------------------------------------------------------------------------
+# 模板存储与校验
+# --------------------------------------------------------------------------
+def save_template_bytes(filename: str, content: bytes) -> Path:
+    settings.template_dir.mkdir(parents=True, exist_ok=True)
+    target = settings.template_dir / f"{uuid.uuid4().hex}.docx"
+    target.write_bytes(content)
+    return target
+
+
+def inspect_template(path: str | Path) -> dict:
+    """扫描模板里用到的变量，返回已知变量、未知变量与是否含正文锚点。
+
+    上传时立刻跑一遍，把「模板写错了」的问题挡在导出之前。
+    """
+    doc = DocxTemplate(str(path))
+    doc.init_docx()  # docxtpl 需要显式加载后才能取到合并 run 后的 XML
+    xml = doc.get_xml()
+    used_vars = {m.group(1) for m in _JINJA_VAR.finditer(xml)}
+    loop_vars = {m.group(1) for m in _JINJA_LOOP.finditer(xml)}
+
+    known = set(TEMPLATE_VARIABLES)
+    # 循环里的局部变量（如 for s in sections 的 s）不是模板变量
+    unknown = sorted(used_vars - known - loop_vars)
+    has_body = "content" in used_vars
+
+    return {
+        "variables": sorted(used_vars & known),
+        "unknown": unknown,
+        "has_body": has_body,
+        "available": TEMPLATE_VARIABLES,
+    }
+
+
+# --------------------------------------------------------------------------
+# 渲染
+# --------------------------------------------------------------------------
+def _apply_linebreaks(doc: Document) -> int:
+    """把 w:t 里的换行符转成真正的 Word 换行 <w:br/>。
+
+    模板变量渲染出来的是纯文本，其中的 \\n 在 Word 里不会换行（会连成一行）。
+    直接在占位符里塞 <w:br/> 也不行——docxtpl 会把 XML 嵌进已有的 w:t 内部，
+    产生非法嵌套。所以在渲染完成后统一做一次 XML 修补，最稳。
+    """
+    fixed = 0
+    for node in list(doc.element.body.iter(qn("w:t"))):
+        text = node.text or ""
+        if "\n" not in text:
+            continue
+
+        parts = text.split("\n")
+        parent = node.getparent()
+        index = list(parent).index(node)
+        node.text = parts[0]
+        node.set(qn("xml:space"), "preserve")
+
+        for offset, part in enumerate(parts[1:], start=1):
+            br = OxmlElement("w:br")
+            new_t = OxmlElement("w:t")
+            new_t.set(qn("xml:space"), "preserve")
+            new_t.text = part
+            parent.insert(index + offset * 2 - 1, br)
+            parent.insert(index + offset * 2, new_t)
+        fixed += 1
+    return fixed
+
+
+def build_context(
+    project: BidProject,
+    extraction: TenderExtraction,
+    bidder_name: str = "",
+) -> dict:
+    """构造模板渲染上下文。"""
+    sections = list(project.sections)
+    word_count = sum(len(s.content or "") for s in sections)
+
+    by_title: dict[str, str] = {}
+    section_rows: list[dict] = []
+    for section in sections:
+        content = (section.content or "").strip()
+        if section.title:
+            by_title[section.title] = content
+        section_rows.append(
+            {
+                "seq": section.seq,
+                "level": section.level,
+                "title": section.title,
+                "intent": section.intent,
+                "requirement_refs": section.requirement_refs,
+                "content": content,
+                "lines": [line.strip() for line in content.split("\n") if line.strip()],
+            }
+        )
+
+    return {
+        "project_name": extraction.project_name or project.name,
+        "project_code": extraction.project_code,
+        "tenderer": extraction.tenderer,
+        "agency": extraction.agency,
+        "budget": extraction.budget,
+        "bid_deadline": extraction.bid_deadline,
+        "bid_bond": extraction.bid_bond,
+        "bidder_name": bidder_name or "【待补充：投标单位全称】",
+        "date": date.today().strftime("%Y 年 %m 月 %d 日"),
+        "section_count": len(sections),
+        "word_count": word_count,
+        # 阶段一先把正文位置占成锚点，阶段二再注入真实内容
+        "content": BODY_MARKER,
+        "by_title": by_title,
+        "sections": section_rows,
+    }
+
+
+def render(
+    template_path: str | Path,
+    out_path: str | Path,
+    context: dict,
+    body_doc: Document | None = None,
+) -> Path:
+    """两阶段渲染：docxtpl 填变量 → python-docx 注入正文。"""
+    out = Path(out_path)
+
+    # 阶段一
+    tpl = DocxTemplate(str(template_path))
+    tpl.render(context)
+    staged = out.with_suffix(".stage.docx")
+    tpl.save(str(staged))
+
+    # 阶段二
+    doc = Document(str(staged))
+    ensure_heading_styles(doc)
+    _apply_linebreaks(doc)
+    if body_doc is not None:
+        injected = _inject_body(doc, body_doc)
+        if not injected:
+            logger.warning(
+                "模板中未找到正文锚点，正文将不会出现在导出件中。请确认模板里有单独的 {{ content }} 段落。"
+            )
+    doc.save(str(out))
+    staged.unlink(missing_ok=True)
+    return out
+
+
+def _inject_body(doc: Document, body_doc: Document) -> bool:
+    """把 body_doc 的正文元素插到锚点段落处，替换掉锚点。"""
+    anchor = _find_anchor(doc)
+    if anchor is None:
+        return False
+
+    body_elements = [
+        element
+        for element in body_doc.element.body
+        if element.tag != qn("w:sectPr")
+    ]
+    for element in body_elements:
+        anchor._element.addprevious(element)
+
+    anchor._element.getparent().remove(anchor._element)
+    return True
+
+
+def _find_anchor(doc: Document):
+    """在正文段落与表格单元格里查找位于锚点段落。"""
+    for para in doc.paragraphs:
+        if BODY_MARKER in para.text:
+            return para
+
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for para in cell.paragraphs:
+                    if BODY_MARKER in para.text:
+                        return para
+    return None
+
+
+def ensure_heading_styles(doc: Document) -> None:
+    """用户模板若缺少 Heading 1/2，补上样式，否则目录域抓不到标题。"""
+    from docx.enum.style import WD_STYLE_TYPE
+
+    existing = {s.name for s in doc.styles}
+    for level, size in ((1, Pt(16)), (2, Pt(14))):
+        name = f"Heading {level}"
+        if name in existing:
+            continue
+        style = doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+        style.base_style = doc.styles["Normal"]
+        style.font.bold = True
+        style.font.size = size
+        style.element.rPr.rFonts.set(qn("w:eastAsia"), HEADING_FONT_CN)
+        logger.info("模板缺少样式 %s，已自动补充", name)
