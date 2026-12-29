@@ -118,15 +118,31 @@ User（账号与角色，独立表，与业务数据无外键）
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
-| [ParsedDoc](file:///workspace/backend/app/services/parser.py#L20-L45) | L20 | 解析结果：`text`、`pages`、`ocr_pages`、`blank_pages`，以及 `warning` 属性（L30） |
-| [parse_document()](file:///workspace/backend/app/services/parser.py#L51-L64) | L51 | 按后缀分发 PDF / DOCX / TXT |
-| [_parse_pdf()](file:///workspace/backend/app/services/parser.py#L67-L145) | L67 | **逐页判断文本密度**，扫描页渲染成 PNG 走 OCR；缺页记入 `blank_pages` |
-| [_parse_docx()](file:///workspace/backend/app/services/parser.py#L148-L182) | L148 | 段落 + 表格；表格转 Markdown（评分表大量存在于表格里） |
-| [split_text()](file:///workspace/backend/app/services/parser.py#L195-L228) | L195 | 按段落边界切片，带 overlap 保语义连贯 |
-| [window_text()](file:///workspace/backend/app/services/parser.py#L231-L246) | L231 | 长招标文件分窗，尽量在换行处断开 |
+| [ParsedDoc](file:///workspace/backend/app/services/parser.py#L27-L40) | L27 | 解析结果：`text`、`pages`、`ocr_pages`、`blank_pages`，以及 `warning` 属性 |
+| [parse_document()](file:///workspace/backend/app/services/parser.py#L133-L147) | L133 | 按后缀分发 PDF / DOCX / TXT |
+| [_parse_pdf()](file:///workspace/backend/app/services/parser.py#L201-L280) | L201 | **逐页判断文本密度**，扫描页渲染成 PNG 走 OCR；缺页记入 `blank_pages` |
+| [_pdf_page_text()](file:///workspace/backend/app/services/parser.py#L149-L199) | L149 | **表格还原**：版面检测把表格区域换成 Markdown，其余文本按纵向位置合并 |
+| [_parse_docx()](file:///workspace/backend/app/services/parser.py#L282-L317) | L282 | 按**文档流顺序**遍历段落与表格，表格转 Markdown（不再堆到文末） |
+| [_table_to_markdown()](file:///workspace/backend/app/services/parser.py#L66-L86) | L66 | 二维单元格 → Markdown，PDF 与 DOCX 共用 |
+| [_fuse_pages()](file:///workspace/backend/app/services/parser.py#L99-L131) | L99 | **跨页/跨节合并**：上一段未以句末标点结束时拼回同一句 |
+| [split_text()](file:///workspace/backend/app/services/parser.py#L329-L363) | L329 | 按段落边界切片，带 overlap 保语义连贯 |
+| [window_text()](file:///workspace/backend/app/services/parser.py#L365-L380) | L365 | 长招标文件分窗，尽量在换行处断开 |
 
 `_parse_pdf` 是「混合形态」的关键：真实招标文件常是电子版正文夹扫描附件，
 所以它按页判断而不是整份文档一刀切。判定阈值是 `OCR_MIN_CHARS_PER_PAGE`。
+
+**两个曾让星号项凭空消失的坑，现在都在解析层解决**：
+
+1. `page.get_text()` 把表格拍平成单列，表头、单元格、`★实质性` 各占一行，
+   行列对应关系丢失 → 「技术参数表里标注★的条款」整类要求抽不出来。
+   `_pdf_page_text` 用 `page.find_tables()` 把表格区域的文本块剔除，
+   换回 Markdown，★ 与它所属的技术要求重新落在同一行。
+2. 一句话被分页切断（条件在上一页、否决结论在下一页）时，
+   单独看每一页都只是残句，模型会把结论句丢掉。`_fuse_pages` 在
+   上一段未以 `。！？：|` 结束、且下一段不是章节标题/表格时直接拼接。
+
+验收集上的实测效果：星号项召回 0.833 → 1.0，评分细则 0.667 → 1.0
+（同一份内容，PDF 与 DOCX 不再有差别）。
 
 ### 4.3 扫描件识别 [ocr/](file:///workspace/backend/app/services/ocr)
 

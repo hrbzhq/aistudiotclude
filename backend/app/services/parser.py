@@ -2,12 +2,19 @@
 
 PDF 逐页判断：有文本层直接用，没有（或极少）就渲染成图片走 OCR，
 因此「电子版 + 扫描附件」混合的招标文件也能完整解析。
-抽取时保留页码，便于后续在标书中做「要求出处」溯源。
+
+两处针对性处理，都是为了不让「废标条款」在解析阶段就丢掉：
+- **表格还原**：PDF 表格默认会被抽成单列，行列表头与★标记分离，
+  导致「技术参数表里标注★的条款」整类要求消失。这里用版面检测把表格
+  还原成 Markdown，行列关系与★标记都保留。
+- **跨页合并**：一句话被分页切断时（上一页以「，」结尾、下一页接着写），
+  直接拼回同一句，避免出现「条件在上一页、否决结论在下一页」的残句。
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,6 +55,81 @@ class ParseError(RuntimeError):
     pass
 
 
+# --------------------------------------------------------------------------
+# 表格与跨页：两个都会让「星号项」在解析阶段凭空消失的问题
+# --------------------------------------------------------------------------
+def _clean_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _table_to_markdown(rows: list[list]) -> str:
+    """二维单元格 → Markdown 表格；无有效行列时返回空串。"""
+    cleaned: list[list[str]] = []
+    for row in rows:
+        cells = [_clean_cell(cell) for cell in row]
+        if any(cells):
+            cleaned.append(cells)
+
+    if len(cleaned) < 2:
+        return ""
+    width = max(len(row) for row in cleaned)
+    if width < 2:
+        return ""
+
+    lines = []
+    for idx, row in enumerate(cleaned):
+        padded = row + [""] * (width - len(row))
+        lines.append("| " + " | ".join(padded) + " |")
+        if idx == 0:
+            lines.append("|" + " --- |" * width)
+    return "\n".join(lines)
+
+
+# 下一页若以这些开头，说明是新章节/新表格，即便上一页没写句号也不拼接
+_NEW_BLOCK = re.compile(r"^(第[一二三四五六七八九十]+[章节]|附件|附表|表\s*\d|##)")
+# 章节标题行（不带 # 前缀也能认出来）
+_HEADING_TEXT = re.compile(r"^第[一二三四五六七八九十]+[章节][^\n]{0,40}$")
+
+
+def _is_heading_line(text: str) -> bool:
+    return bool(_HEADING_TEXT.match(text.strip().lstrip("# ").strip()))
+
+
+def _fuse_pages(pages: list[str]) -> str:
+    """把被分页/分节切断的句子拼回去。
+
+    只处理明确的断句：上一段末尾是「，、；」等未完结标点，
+    且下一段既不是新章节标题，也不是表格。PDF 跨页与 DOCX 段内分页
+    都会造成这种残句，两条链路共用同一套规则。
+    """
+    out = ""
+    for raw in pages:
+        chunk = raw.strip()
+        if not chunk:
+            continue
+        if not out:
+            out = chunk
+            continue
+
+        tail = out.rstrip()
+        head = chunk.lstrip("# ").strip()
+        last_line = tail.splitlines()[-1].strip() if tail else ""
+        if (
+            tail
+            and tail[-1] not in "。！？：|"
+            and not chunk.startswith(("|", "#"))
+            and not last_line.startswith("#")
+            and not _is_heading_line(last_line)
+            and not _is_heading_line(chunk)
+            and not _NEW_BLOCK.match(head)
+        ):
+            out = tail + chunk
+        else:
+            out = tail + "\n\n" + chunk
+    return out
+
+
 def parse_document(path: str | Path) -> ParsedDoc:
     file_path = Path(path)
     if not file_path.exists():
@@ -62,6 +144,58 @@ def parse_document(path: str | Path) -> ParsedDoc:
         return _parse_text(file_path)
 
     raise ParseError(f"不支持的文件类型 {suffix}，仅支持 {sorted(SUPPORTED_SUFFIXES)}")
+
+
+def _pdf_page_text(page) -> str:
+    """单页文本：表格还原成 Markdown，其余文本按纵向位置合并。
+
+    `page.get_text()` 会把表格拍平成单列（表头、单元格、★标记各自成行），
+    行与列的对应关系一旦丢失，「技术参数表里标注★的条款」这类要求就无法被抽取。
+    这里用版面检测把表格区域替换成 Markdown，其余文本仍按原来的阅读顺序。
+    """
+    try:
+        import fitz
+    except ImportError:  # pragma: no cover
+        return page.get_text("text")
+
+    try:
+        tables = list(page.find_tables().tables or [])
+    except Exception as exc:  # 版面检测失败不影响正文
+        logger.debug("表格检测失败，退回纯文本: %s", exc)
+        tables = []
+
+    usable: list[tuple[object, str]] = []
+    for table in tables:
+        try:
+            markdown = _table_to_markdown(table.extract())
+        except Exception as exc:  # pragma: no cover
+            logger.debug("表格还原失败，按普通文本处理: %s", exc)
+            markdown = ""
+        if markdown:
+            usable.append((table, markdown))
+
+    if not usable:
+        return page.get_text("text")
+
+    boxes = [fitz.Rect(table.bbox) for table, _ in usable]
+    items: list[tuple[float, float, str]] = []
+
+    for block in page.get_text("blocks"):
+        x0, y0, x1, y1, body = block[0], block[1], block[2], block[3], block[4]
+        if len(block) > 6 and block[6] != 0:  # 图片块
+            continue
+        if not str(body).strip():
+            continue
+        center = fitz.Point((x0 + x1) / 2, (y0 + y1) / 2)
+        if any(box.contains(center) for box in boxes):
+            continue  # 表格内部的单元格，已由 Markdown 版本接管
+        items.append((y0, x0, str(body).strip()))
+
+    for table, markdown in usable:
+        items.append((table.bbox[1], table.bbox[0], markdown))
+
+    items.sort(key=lambda item: (round(item[0], 1), item[1]))
+    return "\n".join(item[2] for item in items)
 
 
 def _parse_pdf(path: Path) -> ParsedDoc:
@@ -107,7 +241,7 @@ def _parse_pdf(path: Path) -> ParsedDoc:
             text = page.get_text("text")
 
             if len(text.strip()) >= settings.ocr_min_chars_per_page:
-                pages.append(text)
+                pages.append(_pdf_page_text(page))
                 continue
 
             # 文本层为空或极少，判定为扫描页
@@ -125,7 +259,7 @@ def _parse_pdf(path: Path) -> ParsedDoc:
                 blank_pages.append(page_no)
                 pages.append("")
 
-    text = "\n\n".join(p for p in pages if p.strip())
+    text = _fuse_pages(pages)
     if not text.strip():
         raise ParseError(
             "PDF 未提取到任何文本。若为扫描件，请确认 OCR 提供方可用后重试。"
@@ -148,33 +282,33 @@ def _parse_pdf(path: Path) -> ParsedDoc:
 def _parse_docx(path: Path) -> ParsedDoc:
     try:
         from docx import Document
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
     except ImportError as exc:  # pragma: no cover
         raise ParseError("缺少 python-docx") from exc
 
     doc = Document(str(path))
     blocks: list[str] = []
 
-    for para in doc.paragraphs:
-        text = para.text.strip()
-        if not text:
-            continue
-        style = (para.style.name or "").lower()
-        if "heading" in style or style.startswith("标题"):
-            blocks.append(f"\n## {text}")
-        else:
-            blocks.append(text)
+    # 按文档流顺序遍历：段落与表格交替出现，表格不能统一挪到文末，
+    # 否则「表 5-1 后面的那句报价要求」会被排到表格之前，语义顺序全乱。
+    for item in doc.iter_inner_content():
+        if isinstance(item, Paragraph):
+            text = item.text.strip()
+            if not text:
+                continue
+            style = (item.style.name or "").lower()
+            if "heading" in style or style.startswith("标题"):
+                blocks.append(f"\n## {text}")
+            else:
+                blocks.append(text)
+        elif isinstance(item, Table):
+            rows = [[cell.text for cell in row.cells] for row in item.rows]
+            markdown = _table_to_markdown(rows)
+            if markdown:
+                blocks.append("\n" + markdown)
 
-    # 表格转成 Markdown，评分表、资格要求表大量存在于表格中
-    for table in doc.tables:
-        rows: list[str] = []
-        for row in table.rows:
-            cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-            if any(cells):
-                rows.append("| " + " | ".join(cells) + " |")
-        if rows:
-            blocks.append("\n" + "\n".join(rows))
-
-    text = "\n".join(blocks).strip()
+    text = _fuse_pages(blocks)
     if not text:
         raise ParseError(
             "DOCX 未提取到文字。若正文全部是扫描图片，请先转成 PDF 再上传以启用 OCR。"

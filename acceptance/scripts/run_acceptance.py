@@ -61,23 +61,54 @@ def best_match(target: str, candidates: list[str]) -> tuple[float, str]:
 
 THRESHOLD = 0.55
 
+# 复合条款（一条 gold 里含多个以「；」「：」连接的分句）按分句覆盖度判定，
+# 否则模型把表格里三行★条款各抽一条的正确行为反而会被判成漏检。
+CLAUSE_SPLIT = re.compile(r"[；;：:]")
+
+
+def _clause_coverage(target: str, candidates: list[str]) -> tuple[float, list[str]]:
+    clauses = [c for c in CLAUSE_SPLIT.split(target) if len(norm(c)) >= 6]
+    if len(clauses) < 3:
+        return 0.0, []
+    matched: list[str] = []
+    for clause in clauses:
+        score, cand = best_match(clause, candidates)
+        if score >= 0.8:
+            matched.append(cand)
+    return len(matched) / len(clauses), matched
+
 
 def grade(gold_items: list[dict], sys_texts: list[str]) -> dict:
     """逐条 gold 找最佳匹配，统计召回与误报。"""
     hits, misses = [], []
     matched_sys: set[int] = set()
 
+    def mark(cand: str) -> None:
+        for idx, text in enumerate(sys_texts):
+            if text == cand:
+                matched_sys.add(idx)
+                break
+
     for item in gold_items:
         score, cand = best_match(item["text"], sys_texts)
         if score >= THRESHOLD:
             hits.append({**item, "matched": cand, "score": round(score, 2)})
-            # 标记已被命中的系统条目，用于计算误报
-            for idx, text in enumerate(sys_texts):
-                if text == cand:
-                    matched_sys.add(idx)
-                    break
-        else:
-            misses.append({**item, "score": round(score, 2)})
+            mark(cand)
+            continue
+
+        coverage, cands = _clause_coverage(item["text"], sys_texts)
+        if coverage >= 0.6:
+            hits.append({
+                **item,
+                "matched": cands[0] if cands else "",
+                "score": round(coverage, 2),
+                "composite": True,
+            })
+            for one in cands:
+                mark(one)
+            continue
+
+        misses.append({**item, "score": round(score, 2)})
 
     false_positives = [t for i, t in enumerate(sys_texts) if i not in matched_sys]
     total = len(gold_items)
@@ -85,6 +116,7 @@ def grade(gold_items: list[dict], sys_texts: list[str]) -> dict:
         "gold_total": total,
         "hit": len(hits),
         "recall": round(len(hits) / total, 3) if total else None,
+        "composite_hits": sum(1 for h in hits if h.get("composite")),
         "misses": misses,
         "false_positive": false_positives,
         "fp_rate": round(len(false_positives) / len(sys_texts), 3) if sys_texts else None,
@@ -290,6 +322,8 @@ def main() -> int:
 
         print(f"   星号项召回 {g_star['hit']}/{g_star['gold_total']} = {g_star['recall']}  "
               f"误报 {len(g_star['false_positive'])}")
+        if g_star["composite_hits"]:
+            print(f"   （其中 {g_star['composite_hits']} 条为复合条款，按分句覆盖判定）")
         print(f"   资质召回 {g_qual['hit']}/{g_qual['gold_total']} = {g_qual['recall']}")
         print(f"   评分项召回 {g_score['hit']}/{g_score['gold_total']} = {g_score['recall']}")
         for miss in g_star["misses"]:

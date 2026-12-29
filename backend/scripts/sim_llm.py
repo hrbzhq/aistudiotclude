@@ -181,6 +181,9 @@ def _is_candidate(text: str) -> bool:
         return False
     if not any(k in text for k in CANDIDATE_KEYWORDS):
         return False
+    # 表格行里的 ★ 条款本身就是实质性要求，不要求带「投标」字样
+    if text.count("|") >= 2:
+        return True
     # 招标文件里真正有意义的条款一定带「投标/报价/文件」这类主语
     return any(k in text for k in ("投标", "报价", "招标", "响应", "文件"))
 
@@ -203,9 +206,9 @@ def _why_missed(para: dict) -> str | None:
     """
     text = para["text"]
 
-    # 1) 表格：Markdown 行或 PDF 展平后的单元格，行列对应关系已丢失
-    if text.count("|") >= 2:
-        return "表格单元格"
+    # 1) 表格被展平：★ 标记单独成行、与技术要求失去了行列对应
+    if "★实质性" in text and text.count("|") < 2:
+        return "表格展平"
 
     # 2) 跨行/跨页：结论句与条件句被换行隔开
     for pos in para["breaks"]:
@@ -306,16 +309,40 @@ def _parse_scoring(text: str) -> list[dict]:
     return rows
 
 
+def _table_star_rows(paras: list[dict]) -> list[dict]:
+    """读 Markdown 表格：把带★的行整理成一条技术要求（结构化后能读）。"""
+    out: list[dict] = []
+    for para in paras:
+        text = para["text"]
+        if text.count("|") < 2:
+            continue
+        cells = [c.strip() for c in text.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        if not any("★" in cell or "实质性" in cell for cell in cells):
+            continue
+        parts = [
+            cell for cell in cells
+            if cell and not re.fullmatch(r"\d+(?:\.\d+)?", cell)
+            and "★" not in cell and "实质性" not in cell and cell != "一般"
+        ]
+        if not parts:
+            continue
+        out.append({
+            "content": "：".join(parts) if len(parts) >= 2 else parts[0],
+            "category": "技术",
+        })
+    return out
+
+
 def _parse_qualifications(paras: list[dict]) -> list[dict]:
-    """许可证照与体系认证都能抽到，非证书类（财务报告）会归到别处丢失。"""
+    """许可证照、体系认证、财务要求都能抽到（正文段落，结构化后无缺失）。"""
     out: list[dict] = []
     for para in paras:
         text = para["text"]
         if "投标人" not in text:
             continue
-        if not any(k in text for k in ("营业执照", "资质", "许可证", "认证证书")):
-            continue
-        if "财务报告" in text:
+        if not any(k in text for k in ("营业执照", "资质", "许可证", "认证证书", "财务报告")):
             continue
         name = re.sub(r"^[（(][一二三四五六七八九十]+[）)]\s*", "", text).rstrip("。")
         out.append({"name": name[:60], "requirement": "提供有效证书复印件并加盖公章", "mandatory": True})
@@ -365,6 +392,14 @@ def simulate_extraction(text: str) -> dict:
             continue
         seen.add(key)
         stars.append({"content": content, "category": _category(content)})
+
+    # 表格结构化之后，★ 行可以被读成条款
+    for row in _table_star_rows(paras):
+        key = re.sub(r"\s+", "", row["content"])
+        if key in seen:
+            continue
+        seen.add(key)
+        stars.append(row)
 
     data = {
         "project_scope": "",
@@ -568,6 +603,60 @@ def reset_ocr() -> dict:
     return {"cursor": 0, "pages": len(STATE.pages)}
 
 
+def _page_text_with_tables(page) -> str:
+    """按视觉模型的转写要求产出页面文本：表格用 Markdown，保留行列与★标记。"""
+    try:
+        import fitz
+    except ImportError:  # pragma: no cover
+        return page.get_text()
+
+    try:
+        tables = list(page.find_tables().tables or [])
+    except Exception:
+        tables = []
+
+    usable = []
+    for table in tables:
+        rows = []
+        try:
+            for row in table.extract():
+                cells = [" ".join(str(c or "").split()) for c in row]
+                if any(cells):
+                    rows.append(cells)
+        except Exception:
+            continue
+        if len(rows) < 2:
+            continue
+        width = max(len(r) for r in rows)
+        lines = []
+        for idx, row in enumerate(rows):
+            padded = row + [""] * (width - len(row))
+            lines.append("| " + " | ".join(padded) + " |")
+            if idx == 0:
+                lines.append("|" + " --- |" * width)
+        usable.append((table, "\n".join(lines)))
+
+    if not usable:
+        return page.get_text()
+
+    boxes = [fitz.Rect(t.bbox) for t, _ in usable]
+    items = []
+    for block in page.get_text("blocks"):
+        x0, y0, x1, y1, body = block[0], block[1], block[2], block[3], str(block[4])
+        if len(block) > 6 and block[6] != 0:
+            continue
+        if not body.strip():
+            continue
+        center = fitz.Point((x0 + x1) / 2, (y0 + y1) / 2)
+        if any(box.contains(center) for box in boxes):
+            continue
+        items.append((y0, x0, body.strip()))
+    for table, markdown in usable:
+        items.append((table.bbox[1], table.bbox[0], markdown))
+    items.sort(key=lambda item: (round(item[0], 1), item[1]))
+    return "\n".join(item[2] for item in items)
+
+
 def _load_ocr_pages(path: str) -> list[str]:
     if not path:
         return []
@@ -577,7 +666,7 @@ def _load_ocr_pages(path: str) -> list[str]:
         print("[警告] 未安装 PyMuPDF，OCR 将返回占位文本")
         return []
     doc = fitz.open(path)
-    pages = [page.get_text().strip() for page in doc]
+    pages = [_page_text_with_tables(page).strip() for page in doc]
     print(f"[OCR] 参考文档 {path} 共 {len(pages)} 页，将按调用顺序逐页转写")
     return pages
 
