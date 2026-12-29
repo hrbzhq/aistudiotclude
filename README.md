@@ -169,3 +169,12 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 
 - [架构设计](docs/ARCHITECTURE.md)
 - [私有化部署](docs/DEPLOY.md)
+- [真实文件验收测试方案](docs/ACCEPTANCE_TEST.md) —— **投产前必读**
+- [代码导航 Code Wiki](CODE_WIKI.md)
+
+## 投产前的必要提醒
+
+仓库里的自动化测试（`backend/scripts/smoke_test.py`）跑在 Mock 模型上，只验证**工程链路通不通**，
+不验证**抽取与生成效果好不好**。真实模型接进来后，必须按
+[真实文件验收测试方案](docs/ACCEPTANCE_TEST.md) 用真实招标文件做一次验收，
+其中三条一票否决项（事实性编造、星号项召回率 < 90%、解析丢失未告警）任一触发即不可投产。
