@@ -260,6 +260,7 @@ server {
 data/
 ├── app.db          SQLite：知识库索引、招标、项目、章节内容
 ├── uploads/        上传的原始招标文件与知识库文档
+├── templates/      导出模板（default_bid.docx 为内置默认，删除后会自动重建）
 └── exports/        导出的标书 .docx
 ```
 
@@ -287,6 +288,10 @@ systemctl start bid-agent
 | 上传大文件 413 | Nginx 限制 | 调 `client_max_body_size` |
 | 长任务超时 504 | Nginx 读超时 | 调 `proxy_read_timeout` |
 | 导出 Word 目录无页码 | 域未更新 | 打开文档 Ctrl+A 后按 F9 |
+| 上传模板报「未找到 {{ content }} 正文占位符」 | 模板缺正文锚点 | 在需要放正文处单独插入一段 `{{ content }}` |
+| 导出件没有正文 | 模板里的锚点与其他文字在同一段 | `{{ content }}` 必须是**独立段落**，前后不能有别的字 |
+| 目录域抓不到章节标题 | 模板缺 Heading 1/2 样式 | 系统会自动补样式；若仍异常，在模板里先应用一次「标题 1」 |
+| 导出件里变量原样显示 | 变量名拼错或未定义 | 上传模板时界面会提示未知变量名，按提示改正 |
 | 报「检测到 N 页扫描件，但 OCR 未启用」 | OCR 未配置 | 装 `requirements-ocr.txt` 或配 `OCR_PROVIDER=vlm` |
 | OCR 提供方显示 `未启用` | paddle 未装且 vlm 不可用 | `curl /api/system/ocr` 看具体原因 |
 | 扫描页识别出乱码 | DPI 太低或图片倾斜 | 提高 `OCR_DPI` 到 300；预处理纠偏 |

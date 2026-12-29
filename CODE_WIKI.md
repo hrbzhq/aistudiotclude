@@ -29,12 +29,14 @@
 │   ├── main.py          FastAPI 入口（lifespan 建表、挂路由、托管前端）
 │   ├── config.py        全部配置（pydantic-settings，环境变量覆盖）
 │   ├── db.py            引擎、会话工厂、Base、init_db
-│   ├── models.py        ORM 模型（5 张表）
+│   ├── models.py        ORM 模型（6 张表）
 │   ├── schemas.py       Pydantic 出入参与抽取结果 Schema
 │   ├── jobs.py          后台作业（独立 DB 会话）
-│   ├── api/             HTTP 路由层
+│   ├── api/             HTTP 路由层（含 template.py 导出模板）
 │   └── services/        领域服务层
-│       └── ocr/         扫描件识别（paddle / vlm 可插拔）
+│       ├── ocr/         扫描件识别（paddle / vlm 可插拔）
+│       ├── exporter.py  正文渲染
+│       └── template.py  导出模板：内置生成、上传校验、两阶段渲染
 ├── backend/scripts/
 │   ├── mock_llm.py      Mock 模型服务（无 GPU 也能联调）
 │   └── smoke_test.py    端到端冒烟测试
@@ -208,12 +210,32 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
-| [export_bid_document()](file:///workspace/backend/app/services/exporter.py#L37-L70) | L37 | 主入口：封面 → 目录 → 正文 → 页脚 |
-| [_setup_styles()](file:///workspace/backend/app/services/exporter.py#L95-L108) | L95 | 正文宋体小四 1.5 倍行距，标题黑体 |
-| [_set_font()](file:///workspace/backend/app/services/exporter.py#L81-L93) | L81 | **通过 `w:rFonts` 的 `w:eastAsia` 设中文字体**（python-docx 默认设不了） |
-| [_add_toc()](file:///workspace/backend/app/services/exporter.py#L147-L172) | L147 | 插入 `TOC \o "1-2" \h \z \u` 域，用户打开后 F9 更新 |
-| [_add_body()](file:///workspace/backend/app/services/exporter.py#L182-L214) | L182 | 正文渲染，去重章节标题，`【待补充】` 加粗标出 |
-| [_add_page_number_footer()](file:///workspace/backend/app/services/exporter.py#L216-L233) | L216 | 页脚 `PAGE` 域 |
+| [export_bid_document()](file:///workspace/backend/app/services/exporter.py#L36-L60) | L36 | 主入口：选模板 → 构建正文 → 交给 template 渲染 |
+| [build_body_document()](file:///workspace/backend/app/services/exporter.py#L63-L71) | L63 | 把章节渲染成独立正文文档（Heading 1/2 + 公文版式） |
+| [_set_font()](file:///workspace/backend/app/services/exporter.py#L75-L86) | L75 | **通过 `w:rFonts` 的 `w:eastAsia` 设中文字体**（python-docx 默认设不了） |
+| [_add_heading()](file:///workspace/backend/app/services/exporter.py#L89-L94) | L89 | 一/二级标题，映射到 `Heading 1/2` 供目录域抓取 |
+| [_add_body()](file:///workspace/backend/app/services/exporter.py#L97-L125) | L97 | 正文渲染，去重章节标题，`【待补充】` 加粗标出 |
+| [count_pending_placeholders()](file:///workspace/backend/app/services/exporter.py#L128-L130) | L128 | 统计未填占位，交付前必须清零 |
+
+### 4.10 导出模板 [template.py](file:///workspace/backend/app/services/template.py)
+
+负责导出件的外壳：封面、页眉页脚、目录、固定格式页全部来自企业自有模板。
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [BODY_MARKER](file:///workspace/backend/app/services/template.py#L36-L36) | L36 | 正文注入锚点字符串，两阶段渲染的中转标记 |
+| [TEMPLATE_VARIABLES](file:///workspace/backend/app/services/template.py#L43-L57) | L43 | 模板可用变量契约（也供前端提示） |
+| [ensure_default_template()](file:///workspace/backend/app/services/template.py#L67-L113) | L67 | 首次启动生成内置默认模板（含封面、目录域、锚点、页脚） |
+| [inspect_template()](file:///workspace/backend/app/services/template.py#L206-L231) | L206 | 扫描模板变量，返回已知/未知变量与是否含正文锚点；上传即校验 |
+| [build_context()](file:///workspace/backend/app/services/template.py#L263-L306) | L263 | 构造渲染上下文（标量变量 + `by_title` + `sections`） |
+| [render()](file:///workspace/backend/app/services/template.py#L309-L337) | L309 | **两阶段渲染**：docxtpl 填变量 → python-docx 注入正文 |
+| [_inject_body()](file:///workspace/backend/app/services/template.py#L339-L356) | L339 | 在锚点段落处插入正文元素，然后删掉锚点 |
+| [_apply_linebreaks()](file:///workspace/backend/app/services/template.py#L233-L258) | L233 | 把 `w:t` 里的 `\n` 修补成 `<w:br/>`，否则多行变量在 Word 里不换行 |
+| [ensure_heading_styles()](file:///workspace/backend/app/services/template.py#L372-L388) | L372 | 用户模板缺 `Heading 1/2` 时补样式，否则目录域抓不到标题 |
+
+**为什么分两阶段**：docxtpl 官方的 `Subdoc` 依赖 `docxcompose`，后者依赖 `pkg_resources`，
+在新版 Python 上容易装不上或直接崩。两阶段渲染既绕开这个依赖，也让正文样式完全可控。
+细节与踩坑记录见 [ARCHITECTURE.md](file:///workspace/docs/ARCHITECTURE.md#6-模板化导出exporterpy--templatepy)。
 
 ---
 
@@ -226,6 +248,7 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 | [system.py](file:///workspace/backend/app/api/system.py) | `/api/system` | `GET /health?probe_model=` |
 | [knowledge.py](file:///workspace/backend/app/api/knowledge.py) | `/api/knowledge` | `POST /documents`、`GET /documents`、`POST /search`、`GET /stats` |
 | [tender.py](file:///workspace/backend/app/api/tender.py) | `/api/tenders` | `POST ""`、`GET /{id}`、`POST /{id}/reparse` |
+| [template.py](file:///workspace/backend/app/api/template.py) | `/api/templates` | `GET ""`、`POST ""`、`GET /variables`、`POST /{id}/preview` |
 | [project.py](file:///workspace/backend/app/api/project.py) | `/api` | `/projects`、`/projects/{id}/outline`、`/sections/{id}/generate`、`/projects/{id}/export` 等 |
 
 几个值得注意的端点实现：
@@ -233,7 +256,8 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 - [upload_tender()](file:///workspace/backend/app/api/tender.py#L35-L62) — 上传后立即返回，解析走 `background.add_task(parse_tender_job, id)`
 - [build_outline()](file:///workspace/backend/app/api/project.py#L88-L128) — 重建目录前显式删除旧章节，避免残留串位
 - [generate_section()](file:///workspace/backend/app/api/project.py#L155-L198) — 同步执行，失败时把错误写进 `section.error` 再抛 502
-- [export_project()](file:///workspace/backend/app/api/project.py#L288-L308) — 返回 `FileResponse`
+- [upload_template()](file:///workspace/backend/app/api/template.py#L59-L103) — **上传即校验**：缺 `{{ content }}` 直接 400 并删除落盘文件
+- [export_project()](file:///workspace/backend/app/api/project.py#L288-L325) — `template_id` 为 0/空时用内置模板，否则用企业模板
 
 ---
 
@@ -272,7 +296,9 @@ main.py
                           ├─ outline.py ─────────> llm.py
                           ├─ knowledge.py ───────> llm.py
                           ├─ generator.py ───────> llm.py, knowledge.py
-                          └─ compliance.py ──────> llm.py
+                          ├─ compliance.py ──────> llm.py
+                          ├─ exporter.py ────────> template.py（正文交给模板渲染）
+                          └─ template.py ────────> docxtpl / python-docx
 ```
 
 依赖规则：
@@ -381,5 +407,6 @@ docker compose up -d --build
 5. [outline.py](file:///workspace/backend/app/services/outline.py) — 要求怎么分配到章节
 6. [generator.py](file:///workspace/backend/app/services/generator.py) — 章节怎么生成（重点看 prompt）
 7. [compliance.py](file:///workspace/backend/app/services/compliance.py) — 怎么检查漏项
-8. [exporter.py](file:///workspace/backend/app/services/exporter.py) — 怎么落成 Word
-9. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程
+8. [exporter.py](file:///workspace/backend/app/services/exporter.py) — 正文怎么渲染成 Word
+9. [template.py](file:///workspace/backend/app/services/template.py) — 企业模板怎么接管外壳（两阶段渲染）
+10. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程

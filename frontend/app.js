@@ -554,17 +554,70 @@ function renderCompliance(report) {
     </div>`).join("")}`;
 }
 
+/* ---------------- 导出模板 ---------------- */
+async function loadTemplates() {
+  try {
+    const list = await api("/api/templates");
+    $("#export-template").innerHTML = list
+      .map((t) => `<option value="${t.id}">${esc(t.name)}${t.builtin ? "" : "（自定义）"}</option>`)
+      .join("");
+    if (!list.length) {
+      $("#export-template").innerHTML = `<option value="0">内置默认模板</option>`;
+    }
+  } catch (err) {
+    toast(`加载模板失败：${err.message}`, true);
+  }
+}
+
+$("#btn-upload-template").addEventListener("click", () => $("#template-file").click());
+
+$("#template-file").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  form.append("name", file.name.replace(/\.docx$/i, ""));
+
+  try {
+    const result = await api("/api/templates", { method: "POST", body: form });
+    await loadTemplates();
+    $("#export-template").value = String(result.id);
+
+    const hint = $("#template-hint");
+    const messages = [`模板「${result.name}」已上传`];
+    if (result.unknown_vars?.length) {
+      messages.push(`检测到未定义的变量：${result.unknown_vars.join(", ")}，导出时会留空`);
+    }
+    hint.textContent = messages.join("；");
+    hint.classList.add("show");
+    toast("模板已上传");
+  } catch (err) {
+    toast(`上传失败：${err.message}`, true);
+  } finally {
+    e.target.value = "";
+  }
+});
+
 /* ---------------- 导出 ---------------- */
 $("#btn-export").addEventListener("click", async (e) => {
   if (!state.projectId) return;
-  const bidder = prompt("投标单位全称（用于封面，可留空后手工填写）", "");
+  const templateId = $("#export-template").value || "0";
+  const bidder = $("#bidder-name").value.trim();
+
   await withBusy(e.target, async () => {
     try {
+      const query = new URLSearchParams({ bidder_name: bidder, template_id: templateId });
       const resp = await fetch(
-        `/api/projects/${state.projectId}/export?bidder_name=${encodeURIComponent(bidder || "")}`,
+        `/api/projects/${state.projectId}/export?${query.toString()}`,
         { method: "POST" },
       );
-      if (!resp.ok) throw new Error(`${resp.status} ${resp.statusText}`);
+      if (!resp.ok) {
+        let detail = `${resp.status} ${resp.statusText}`;
+        try {
+          detail = (await resp.json()).detail || detail;
+        } catch { /* 非 JSON 响应 */ }
+        throw new Error(detail);
+      }
       const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -582,4 +635,5 @@ $("#btn-export").addEventListener("click", async (e) => {
 /* ---------------- 启动 ---------------- */
 checkHealth();
 loadKnowledge();
+loadTemplates();
 setInterval(checkHealth, 60000);

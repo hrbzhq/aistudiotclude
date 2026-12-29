@@ -119,3 +119,18 @@ class BidSection(Base):
     error: Mapped[str] = mapped_column(Text, default="")
 
     project: Mapped[BidProject] = relationship(back_populates="sections")
+
+
+class ExportTemplate(Base):
+    """企业自有 Word 导出模板。内置默认模板存在 data/templates/default_bid.docx，不落表。"""
+
+    __tablename__ = "export_templates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(256))
+    filename: Mapped[str] = mapped_column(String(512))
+    stored_path: Mapped[str] = mapped_column(String(1024))
+    # 模板里扫描到的未知变量（JSON 数组字符串），用于提示作者
+    unknown_vars: Mapped[str] = mapped_column(Text, default="[]")
+    has_body: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

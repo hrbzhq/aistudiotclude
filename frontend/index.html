@@ -103,9 +103,18 @@
                 <button id="btn-outline">生成目录</button>
                 <button id="btn-generate-all" class="primary">批量生成</button>
                 <button id="btn-compliance">合规校验</button>
-                <button id="btn-export" class="export">导出 Word</button>
               </div>
             </div>
+
+            <div class="export-bar">
+              <label>导出模板</label>
+              <select id="export-template"></select>
+              <input id="bidder-name" type="text" placeholder="投标单位全称（用于封面）" />
+              <button id="btn-upload-template">上传企业模板</button>
+              <input type="file" id="template-file" accept=".docx" hidden />
+              <button id="btn-export" class="export">导出 Word</button>
+            </div>
+            <div id="template-hint" class="template-hint"></div>
 
             <div class="ws-body">
               <aside class="outline-pane">

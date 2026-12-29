@@ -82,6 +82,15 @@ def make_docx(path: Path, content: str, title: str) -> Path:
     return path
 
 
+def make_template_docx(path: Path, paragraphs: list[str]) -> Path:
+    """造一份导出模板：每行一个段落，可含 Jinja 变量。"""
+    doc = Document()
+    for line in paragraphs:
+        doc.add_paragraph(line)
+    doc.save(str(path))
+    return path
+
+
 def make_scanned_pdf(path: Path, pages: int = 2) -> Path:
     """造一份「只有图片、没有文本层」的 PDF，用于验证 OCR 链路。
 
@@ -254,12 +263,60 @@ def main() -> int:
         f"   OK，覆盖 {report['covered']} / 部分 {report['partial']} / 缺失 {report['missing']}"
     )
 
-    print("9) 导出 Word")
-    resp = client.post(f"/api/projects/{project_id}/export", params={"bidder_name": "某某智能科技有限公司"})
-    resp.raise_for_status()
-    out = tmp / "标书.docx"
-    out.write_bytes(resp.content)
-    print(f"   OK，{out} ({len(resp.content)} bytes)")
+    print("9) 导出模板")
+    templates = client.get("/api/templates").json()
+    builtin = next((t for t in templates if t.get("builtin")), None)
+    print(f"   内置模板: {'有' if builtin else '缺失'}，模板总数 {len(templates)}")
+
+    # 9a 缺 {{ content }} 的模板必须被拒
+    bad = make_template_docx(tmp / "坏模板.docx", ["只有变量：{{ project_name }}"])
+    resp = client.post(
+        "/api/templates",
+        files={"file": (bad.name, bad.read_bytes())},
+        data={"name": "坏模板"},
+    )
+    if resp.status_code == 400:
+        print("   OK，缺正文占位符的模板被拒绝")
+    else:
+        print(f"   异常：缺正文占位符的模板未被拒绝（{resp.status_code}）")
+        return 1
+
+    # 9b 上传合法自定义模板
+    custom = make_template_docx(
+        tmp / "企业模板.docx",
+        [
+            "{{ bidder_name }}",
+            "项目：{{ project_name }}　编号：{{ project_code }}",
+            "致：{{ tenderer }}",
+            "投标函：{{ by_title['1.1 投标函'] }}",
+            "{{ content }}",
+            "落款日期：{{ date }}",
+        ],
+    )
+    resp = client.post(
+        "/api/templates",
+        files={"file": (custom.name, custom.read_bytes())},
+        data={"name": "企业模板"},
+    )
+    if resp.status_code != 200:
+        print("   上传失败:", resp.text[:300])
+        return 1
+    custom_id = resp.json()["id"]
+    unknown = resp.json().get("unknown_vars") or []
+    print(f"   OK，自定义模板 id={custom_id}，未知变量 {unknown or '无'}")
+
+    print("10) 导出 Word")
+    for label, template_id in (("内置模板", 0), ("自定义模板", custom_id)):
+        resp = client.post(
+            f"/api/projects/{project_id}/export",
+            params={"bidder_name": "某某智能科技有限公司", "template_id": template_id},
+        )
+        if resp.status_code != 200:
+            print(f"   {label} 导出失败:", resp.text[:300])
+            return 1
+        out = tmp / f"标书_{label}.docx"
+        out.write_bytes(resp.content)
+        print(f"   OK，{label} → {out.name} ({len(resp.content)} bytes)")
 
     print("\n全部通过。")
     return 0

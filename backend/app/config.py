@@ -66,10 +66,14 @@ class Settings(BaseSettings):
     def export_dir(self) -> Path:
         return self.data_dir / "exports"
 
+    @property
+    def template_dir(self) -> Path:
+        return self.data_dir / "templates"
+
 
 settings = Settings()
 
 
 def ensure_dirs() -> None:
-    for p in (settings.data_dir, settings.upload_dir, settings.export_dir):
+    for p in (settings.data_dir, settings.upload_dir, settings.export_dir, settings.template_dir):
         p.mkdir(parents=True, exist_ok=True)

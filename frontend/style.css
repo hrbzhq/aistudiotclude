@@ -244,6 +244,32 @@ button.export { background: #16a34a; border-color: #16a34a; color: #fff; }
 
 .ws-body { display: grid; grid-template-columns: 280px 1fr; gap: 16px; min-height: 520px; }
 
+/* ---------- 导出条 ---------- */
+.export-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.export-bar label { font-size: 12px; color: var(--muted); }
+.export-bar select { min-width: 180px; }
+.export-bar #bidder-name { flex: 1; min-width: 200px; }
+
+.template-hint {
+  font-size: 12px;
+  color: var(--warn);
+  padding: 0 4px 10px;
+  display: none;
+}
+
+.template-hint.show { display: block; }
+
 .outline-pane {
   background: var(--panel-2);
   border: 1px solid var(--border);

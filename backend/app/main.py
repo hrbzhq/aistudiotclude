@@ -14,9 +14,10 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import knowledge, project, system, tender
+from .api import knowledge, project, system, tender, template
 from .config import ensure_dirs, settings
 from .db import init_db
+from .services.template import ensure_default_template
 
 logging.basicConfig(
     level=logging.INFO,
@@ -31,7 +32,10 @@ FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 async def lifespan(app: FastAPI):
     ensure_dirs()
     init_db()
+    # 内置导出模板缺失时首次启动自动生成
+    default_template = ensure_default_template()
     logger.info("数据目录: %s", settings.data_dir.resolve())
+    logger.info("默认导出模板: %s", default_template.name)
     logger.info("模型服务: %s (chat=%s, embed=%s)", settings.llm_base_url, settings.llm_model, settings.llm_embed_model)
     yield
 
@@ -49,6 +53,7 @@ app = FastAPI(
 app.include_router(system.router)
 app.include_router(knowledge.router)
 app.include_router(tender.router)
+app.include_router(template.router)
 app.include_router(project.router)
 
 if FRONTEND_DIR.exists():

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..jobs import compliance_job, generate_all_job
-from ..models import BidProject, BidSection, Tender
+from ..models import BidProject, BidSection, ExportTemplate, Tender
 from ..schemas import (
     ComplianceReport,
     GenerateRequest,
@@ -288,6 +288,7 @@ def run_compliance_async(
 def export_project(
     project_id: int,
     bidder_name: str = "",
+    template_id: int | None = None,
     db: Session = Depends(get_db),
 ) -> FileResponse:
     project = db.get(BidProject, project_id)
@@ -299,7 +300,24 @@ def export_project(
     tender = db.get(Tender, project.tender_id)
     extraction = extractor.from_json(tender.extracted_json) if tender else TenderExtraction()
 
-    path = exporter.export_bid_document(project, extraction, bidder_name=bidder_name)
+    # template_id 为 0/None 用内置默认模板，否则用企业上传的模板
+    template_path = None
+    if template_id:
+        item = db.get(ExportTemplate, template_id)
+        if item is None:
+            raise HTTPException(404, "模板不存在")
+        template_path = item.stored_path
+
+    try:
+        path = exporter.export_bid_document(
+            project,
+            extraction,
+            bidder_name=bidder_name,
+            template_path=template_path,
+        )
+    except Exception as exc:
+        raise HTTPException(502, f"导出失败：{exc}") from exc
+
     return FileResponse(
         path,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

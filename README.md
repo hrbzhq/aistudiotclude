@@ -19,7 +19,7 @@
 | 章节生成 | 结合企业知识库 RAG 检索素材，逐章起草正文 |
 | AI 改写 | 按指令重写章节（更简洁 / 强化技术细节 / 贴合评分点） |
 | 合规校验 | 逐条核查星号项是否被响应，输出 **已响应 / 部分响应 / 未响应** 三态报告 |
-| Word 导出 | 生成带封面、目录域、公文版式的 .docx，待补充项统一标为 `【待补充：xxx】` |
+| 模板化导出 | 上传企业自有 Word 模板，在 `{{ content }}` 位置注入正文；封面、页眉页脚、固定格式页由模板决定 |
 | 企业知识库 | 资质证书、业绩合同、技术方案入库并向量化，支持语义检索 |
 
 ## 快速开始
@@ -85,7 +85,8 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 │   │       ├── outline.py       目录规划
 │   │       ├── generator.py     章节生成与改写
 │   │       ├── compliance.py    星号项响应核查
-│   │       └── exporter.py      Word 渲染
+│   │       ├── exporter.py      正文渲染（标题层级 + 公文版式）
+│   │       └── template.py      导出模板：内置模板生成、上传校验、两阶段渲染
 │   ├── scripts/
 │   │   ├── mock_llm.py          Mock 模型服务（含视觉请求，联调用）
 │   │   └── smoke_test.py        端到端冒烟测试（含扫描件用例）
@@ -117,7 +118,10 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 | POST | `/api/sections/{id}/rewrite` | AI 改写 |
 | POST | `/api/projects/{id}/generate` | 批量生成全部空章节（后台） |
 | POST | `/api/projects/{id}/compliance` | 运行合规校验 |
-| POST | `/api/projects/{id}/export` | 导出 Word |
+| GET | `/api/templates` | 导出模板列表（含内置默认模板） |
+| POST | `/api/templates` | 上传企业自有模板（校验 `{{ content }}` 锚点） |
+| GET | `/api/templates/variables` | 模板可用变量清单 |
+| POST | `/api/projects/{id}/export` | 导出 Word（`template_id` 选模板） |
 
 完整定义见 `/docs`（Swagger UI）。
 
@@ -131,6 +135,20 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
    装订顺序仍需按招标文件逐项核对。
 4. **OCR 缺口会被显式告警，不能忽略**。扫描页识别失败时，招标详情页会出现橙色「识别提示」横幅，
    列出具体页码。这些页里可能就藏着星号项，务必对照原件人工补看。
+
+## 用企业自己的 Word 模板导出
+
+系统默认带一份内置模板，但企业通常有自己的封面、页眉页脚和固定格式页。做法：
+
+1. 用 Word 打开你现有的标书模板
+2. 在需要放正文的位置，单独插入一段，内容写 `{{ content }}`
+3. 其它位置可以放变量，如 `{{ project_name }}`、`{{ tenderer }}`、`{{ bidder_name }}`、`{{ date }}`
+4. 在界面「标书生成 → 上传企业模板」上传，导出时选择该模板
+
+可用变量见 `GET /api/templates/variables`。想直接把某个章节的原样内容放到固定格式页，
+用 `{{ by_title["1.1 投标函"] }}`。
+
+> 上传时会自动校验：缺少 `{{ content }}` 的模板会被拒绝，拼错的变量名会在界面上提示出来。
 
 ## 文档
 
