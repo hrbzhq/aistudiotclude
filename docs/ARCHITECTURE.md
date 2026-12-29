@@ -191,8 +191,8 @@ LLM（二级小节用更精简的 system prompt，避免写成一整章）
 
 #### 为什么不用 docxtpl 的 Subdoc
 
-docxtpl 官方推荐的子文档插入方案是 `Subdoc`，但它依赖 `docxcompose`，而后者又依赖
-`pkg_resources`——在 Python 3.12+ / 3.14 上经常装不上或运行即崩。我们改成两阶段渲染：
+docxtpl 官方推荐的子文档插入方案是 `Subdoc`，但它在 Python 3.14 + 新版 docxcompose 上
+实测直接抛异常（`docxcompose` 组合逻辑的 API 不兼容）。我们改成两阶段渲染：
 
 ```
 阶段一  DocxTemplate(template).render(context)

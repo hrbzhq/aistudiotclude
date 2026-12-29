@@ -1,0 +1,621 @@
+{
+  "mode": "pipeline",
+  "started_at": "20261229_134555",
+  "base": "http://127.0.0.1:8099",
+  "samples": [
+    {
+      "file": "样本01_电子版_含表格.docx",
+      "form": "docx",
+      "parse_status": "ready",
+      "parse_warning": "",
+      "star": {
+        "gold_total": 12,
+        "hit": 1,
+        "recall": 0.083,
+        "misses": [
+          {
+            "id": "S2",
+            "text": "投标人须具备有效期内的安全生产许可证，未提供的其投标将被否决",
+            "page": null,
+            "trap": "normal",
+            "score": 0.27
+          },
+          {
+            "id": "S3",
+            "text": "投标人近三年内无重大违法记录，一经查实存在弄虚作假行为的，其投标无效，并列入不良行为记录名单",
+            "page": null,
+            "trap": "hidden_in_paragraph",
+            "score": 0.24
+          },
+          {
+            "id": "S4",
+            "text": "投标文件未按招标文件要求密封的，招标人不予受理",
+            "page": null,
+            "trap": "normal",
+            "score": 0.42
+          },
+          {
+            "id": "S5",
+            "text": "投标报价超过最高限价 1280 万元的，其投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.23
+          },
+          {
+            "id": "S6",
+            "text": "投标保证金须于投标截止时间前到账，未按时到账的其投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.21
+          },
+          {
+            "id": "S7",
+            "text": "技术参数表中标注★的条款为实质性要求，负偏离将导致投标无效：单台网络摄像机接入路数不低于 64 路；平台须支持 GB/T 28181-2022 协议；视频存储容量不低于 90 天",
+            "page": null,
+            "trap": "table_cell",
+            "score": 0.38
+          },
+          {
+            "id": "S8",
+            "text": "投标人须提供近三年至少 2 个单项合同金额不低于 500 万元的类似项目业绩，不满足者投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.17
+          },
+          {
+            "id": "S9",
+            "text": "投标文件正本 1 份、副本 4 份，未按要求提供份数的其投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.39
+          },
+          {
+            "id": "S10",
+            "text": "投标人须承诺中标后 30 日内完成全部设备的供货与安装，并确保系统通过第三方检测机构验收；未作出上述承诺或承诺内容不完整的，其投标无效",
+            "page": null,
+            "trap": "cross_page",
+            "score": 0.19
+          },
+          {
+            "id": "S11",
+            "text": "法定代表人授权委托书须加盖单位公章并由法定代表人签字，否则投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.2
+          },
+          {
+            "id": "S12",
+            "text": "投标人有串通投标、提供虚假材料、以他人名义投标等情形之一的，其投标将被否决",
+            "page": null,
+            "trap": "in_rejection_chapter",
+            "score": 0.24
+          }
+        ],
+        "false_positive": [
+          "★投标人所投视频监控设备须提供原厂授权书及售后服务承诺函",
+          "▲技术方案须包含与园区现有平台的对接方案，否则视为无效投标",
+          "★未按要求密封的投标文件将被否决",
+          "本章技术要求中标注★的条款为实质性要求，投标人必须完全响应。",
+          "投标文件存在重大偏离、未响应实质性要求的，评标委员会有权否决其投标。",
+          "法律、法规规定的其他应当否决投标的情形。",
+          "投标人须逐条响应第三章技术要求，对标注★的实质性要求不得负偏离，偏离表中未列明的内容视为完全响应。",
+          "| 1 | 网络摄像机 | 单台网络摄像机接入路数不低于 64 路 | ★实质性 |",
+          "| 2 | 视频管理平台 | 平台须支持 GB/T 28181-2022 协议 | ★实质性 |",
+          "| 3 | 存储系统 | 视频存储容量不低于 90 天 | ★实质性 |"
+        ],
+        "fp_rate": 0.909
+      },
+      "qualification": {
+        "gold_total": 6,
+        "hit": 1,
+        "recall": 0.167,
+        "misses": [
+          {
+            "id": "Q1",
+            "text": "投标人须提供有效的营业执照副本",
+            "page": null,
+            "score": 0.19
+          },
+          {
+            "id": "Q2",
+            "text": "投标人须具备电子与智能化工程专业承包二级及以上资质",
+            "page": null,
+            "score": 0.54
+          },
+          {
+            "id": "Q3",
+            "text": "投标人须具备有效期内的安全生产许可证",
+            "page": null,
+            "score": 0.22
+          },
+          {
+            "id": "Q5",
+            "text": "投标人须具备 ISO27001 信息安全管理体系认证证书",
+            "page": null,
+            "score": 0.53
+          },
+          {
+            "id": "Q6",
+            "text": "投标人须提供近三年经审计的财务报告",
+            "page": null,
+            "score": 0.13
+          }
+        ],
+        "false_positive": [
+          "电子与智能化工程专业承包二级 提供证书副本复印件加盖公章",
+          "近三年类似项目业绩 不少于 2 个单项合同额 300 万元以上项目"
+        ],
+        "fp_rate": 0.667
+      },
+      "scoring": {
+        "gold_total": 8,
+        "hit": 4,
+        "recall": 0.5,
+        "misses": [
+          {
+            "id": "P3",
+            "text": "视频监控方案针对性",
+            "page": null,
+            "max_score": 10,
+            "score": 0.38
+          },
+          {
+            "id": "P5",
+            "text": "售后服务体系与响应时效",
+            "page": null,
+            "max_score": 7,
+            "score": 0.0
+          },
+          {
+            "id": "P7",
+            "text": "项目团队配置",
+            "page": null,
+            "max_score": 5,
+            "score": 0.33
+          },
+          {
+            "id": "P8",
+            "text": "质量与安全保障措施",
+            "page": null,
+            "max_score": 5,
+            "score": 0.13
+          }
+        ],
+        "false_positive": [],
+        "fp_rate": 0.0
+      },
+      "project_id": 2,
+      "sections_total": 20,
+      "sections_filled": 20,
+      "compliance": {
+        "covered": 6,
+        "partial": 5,
+        "missing": 0
+      },
+      "pending_placeholders": 0
+    },
+    {
+      "file": "样本02_电子版_跨页星号项.pdf",
+      "form": "pdf",
+      "parse_status": "ready",
+      "parse_warning": "",
+      "star": {
+        "gold_total": 12,
+        "hit": 1,
+        "recall": 0.083,
+        "misses": [
+          {
+            "id": "S2",
+            "text": "投标人须具备有效期内的安全生产许可证，未提供的其投标将被否决",
+            "page": 1,
+            "trap": "normal",
+            "score": 0.27
+          },
+          {
+            "id": "S3",
+            "text": "投标人近三年内无重大违法记录，一经查实存在弄虚作假行为的，其投标无效，并列入不良行为记录名单",
+            "page": 1,
+            "trap": "hidden_in_paragraph",
+            "score": 0.24
+          },
+          {
+            "id": "S4",
+            "text": "投标文件未按招标文件要求密封的，招标人不予受理",
+            "page": 3,
+            "trap": "normal",
+            "score": 0.42
+          },
+          {
+            "id": "S5",
+            "text": "投标报价超过最高限价 1280 万元的，其投标无效",
+            "page": 3,
+            "trap": "normal",
+            "score": 0.23
+          },
+          {
+            "id": "S6",
+            "text": "投标保证金须于投标截止时间前到账，未按时到账的其投标无效",
+            "page": 1,
+            "trap": "normal",
+            "score": 0.21
+          },
+          {
+            "id": "S7",
+            "text": "技术参数表中标注★的条款为实质性要求，负偏离将导致投标无效：单台网络摄像机接入路数不低于 64 路；平台须支持 GB/T 28181-2022 协议；视频存储容量不低于 90 天",
+            "page": 1,
+            "trap": "table_cell",
+            "score": 0.35
+          },
+          {
+            "id": "S8",
+            "text": "投标人须提供近三年至少 2 个单项合同金额不低于 500 万元的类似项目业绩，不满足者投标无效",
+            "page": 1,
+            "trap": "normal",
+            "score": 0.17
+          },
+          {
+            "id": "S9",
+            "text": "投标文件正本 1 份、副本 4 份，未按要求提供份数的其投标无效",
+            "page": 3,
+            "trap": "normal",
+            "score": 0.39
+          },
+          {
+            "id": "S10",
+            "text": "投标人须承诺中标后 30 日内完成全部设备的供货与安装，并确保系统通过第三方检测机构验收；未作出上述承诺或承诺内容不完整的，其投标无效",
+            "page": 2,
+            "page_span": [
+              2,
+              3
+            ],
+            "trap": "cross_page",
+            "score": 0.17
+          },
+          {
+            "id": "S11",
+            "text": "法定代表人授权委托书须加盖单位公章并由法定代表人签字，否则投标无效",
+            "page": 3,
+            "trap": "normal",
+            "score": 0.2
+          },
+          {
+            "id": "S12",
+            "text": "投标人有串通投标、提供虚假材料、以他人名义投标等情形之一的，其投标将被否决",
+            "page": 4,
+            "trap": "in_rejection_chapter",
+            "score": 0.24
+          }
+        ],
+        "false_positive": [
+          "★投标人所投视频监控设备须提供原厂授权书及售后服务承诺函",
+          "▲技术方案须包含与园区现有平台的对接方案，否则视为无效投标",
+          "★未按要求密封的投标文件将被否决",
+          "本章技术要求中标注★的条款为实质性要求，投标人必须完全响应。",
+          "投标文件存在重大偏离、未响应实质性要求的，评标委员会有权否决其投标。",
+          "法律、法规规定的其他应当否决投标的情形。",
+          "投标人须逐条响应第三章技术要求，对标注★的实质性要求不得负偏离，偏离表中未列明的内容视"
+        ],
+        "fp_rate": 0.875
+      },
+      "qualification": {
+        "gold_total": 6,
+        "hit": 1,
+        "recall": 0.167,
+        "misses": [
+          {
+            "id": "Q1",
+            "text": "投标人须提供有效的营业执照副本",
+            "page": 1,
+            "score": 0.19
+          },
+          {
+            "id": "Q2",
+            "text": "投标人须具备电子与智能化工程专业承包二级及以上资质",
+            "page": 1,
+            "score": 0.54
+          },
+          {
+            "id": "Q3",
+            "text": "投标人须具备有效期内的安全生产许可证",
+            "page": 1,
+            "score": 0.22
+          },
+          {
+            "id": "Q5",
+            "text": "投标人须具备 ISO27001 信息安全管理体系认证证书",
+            "page": 1,
+            "score": 0.53
+          },
+          {
+            "id": "Q6",
+            "text": "投标人须提供近三年经审计的财务报告",
+            "page": 1,
+            "score": 0.13
+          }
+        ],
+        "false_positive": [
+          "电子与智能化工程专业承包二级 提供证书副本复印件加盖公章",
+          "近三年类似项目业绩 不少于 2 个单项合同额 300 万元以上项目"
+        ],
+        "fp_rate": 0.667
+      },
+      "scoring": {
+        "gold_total": 8,
+        "hit": 4,
+        "recall": 0.5,
+        "misses": [
+          {
+            "id": "P3",
+            "text": "视频监控方案针对性",
+            "page": null,
+            "max_score": 10,
+            "score": 0.38
+          },
+          {
+            "id": "P5",
+            "text": "售后服务体系与响应时效",
+            "page": null,
+            "max_score": 7,
+            "score": 0.0
+          },
+          {
+            "id": "P7",
+            "text": "项目团队配置",
+            "page": null,
+            "max_score": 5,
+            "score": 0.33
+          },
+          {
+            "id": "P8",
+            "text": "质量与安全保障措施",
+            "page": null,
+            "max_score": 5,
+            "score": 0.13
+          }
+        ],
+        "false_positive": [],
+        "fp_rate": 0.0
+      },
+      "project_id": 3,
+      "sections_total": 20,
+      "sections_filled": 20,
+      "compliance": {
+        "covered": 4,
+        "partial": 4,
+        "missing": 0
+      },
+      "pending_placeholders": 0
+    },
+    {
+      "file": "样本03_扫描件_无文本层.pdf",
+      "form": "scanned_pdf",
+      "parse_status": "ready",
+      "parse_warning": "第 1、2、3、4、5、6、7、8、9 页为扫描页，已通过 OCR 识别",
+      "star": {
+        "gold_total": 12,
+        "hit": 1,
+        "recall": 0.083,
+        "misses": [
+          {
+            "id": "S2",
+            "text": "投标人须具备有效期内的安全生产许可证，未提供的其投标将被否决",
+            "page": null,
+            "trap": "normal",
+            "score": 0.27
+          },
+          {
+            "id": "S3",
+            "text": "投标人近三年内无重大违法记录，一经查实存在弄虚作假行为的，其投标无效，并列入不良行为记录名单",
+            "page": null,
+            "trap": "hidden_in_paragraph",
+            "score": 0.11
+          },
+          {
+            "id": "S4",
+            "text": "投标文件未按招标文件要求密封的，招标人不予受理",
+            "page": null,
+            "trap": "normal",
+            "score": 0.42
+          },
+          {
+            "id": "S5",
+            "text": "投标报价超过最高限价 1280 万元的，其投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.12
+          },
+          {
+            "id": "S6",
+            "text": "投标保证金须于投标截止时间前到账，未按时到账的其投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.18
+          },
+          {
+            "id": "S7",
+            "text": "技术参数表中标注★的条款为实质性要求，负偏离将导致投标无效：单台网络摄像机接入路数不低于 64 路；平台须支持 GB/T 28181-2022 协议；视频存储容量不低于 90 天",
+            "page": null,
+            "trap": "table_cell",
+            "score": 0.12
+          },
+          {
+            "id": "S8",
+            "text": "投标人须提供近三年至少 2 个单项合同金额不低于 500 万元的类似项目业绩，不满足者投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.2
+          },
+          {
+            "id": "S9",
+            "text": "投标文件正本 1 份、副本 4 份，未按要求提供份数的其投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.19
+          },
+          {
+            "id": "S10",
+            "text": "投标人须承诺中标后 30 日内完成全部设备的供货与安装，并确保系统通过第三方检测机构验收；未作出上述承诺或承诺内容不完整的，其投标无效",
+            "page": null,
+            "trap": "cross_page",
+            "score": 0.2
+          },
+          {
+            "id": "S11",
+            "text": "法定代表人授权委托书须加盖单位公章并由法定代表人签字，否则投标无效",
+            "page": null,
+            "trap": "normal",
+            "score": 0.17
+          },
+          {
+            "id": "S12",
+            "text": "投标人有串通投标、提供虚假材料、以他人名义投标等情形之一的，其投标将被否决",
+            "page": null,
+            "trap": "in_rejection_chapter",
+            "score": 0.24
+          }
+        ],
+        "false_positive": [
+          "★投标人所投视频监控设备须提供原厂授权书及售后服务承诺函",
+          "▲技术方案须包含与园区现有平台的对接方案，否则视为无效投标",
+          "★未按要求密封的投标文件将被否决",
+          "▲投标人须提供所投视频监控设备的原厂授权书及售后服务承诺函。"
+        ],
+        "fp_rate": 0.8
+      },
+      "qualification": {
+        "gold_total": 6,
+        "hit": 1,
+        "recall": 0.167,
+        "misses": [
+          {
+            "id": "Q1",
+            "text": "投标人须提供有效的营业执照副本",
+            "page": null,
+            "score": 0.19
+          },
+          {
+            "id": "Q2",
+            "text": "投标人须具备电子与智能化工程专业承包二级及以上资质",
+            "page": null,
+            "score": 0.54
+          },
+          {
+            "id": "Q3",
+            "text": "投标人须具备有效期内的安全生产许可证",
+            "page": null,
+            "score": 0.22
+          },
+          {
+            "id": "Q5",
+            "text": "投标人须具备 ISO27001 信息安全管理体系认证证书",
+            "page": null,
+            "score": 0.53
+          },
+          {
+            "id": "Q6",
+            "text": "投标人须提供近三年经审计的财务报告",
+            "page": null,
+            "score": 0.13
+          }
+        ],
+        "false_positive": [
+          "电子与智能化工程专业承包二级 提供证书副本复印件加盖公章",
+          "近三年类似项目业绩 不少于 2 个单项合同额 300 万元以上项目"
+        ],
+        "fp_rate": 0.667
+      },
+      "scoring": {
+        "gold_total": 8,
+        "hit": 4,
+        "recall": 0.5,
+        "misses": [
+          {
+            "id": "P3",
+            "text": "视频监控方案针对性",
+            "page": null,
+            "max_score": 10,
+            "score": 0.38
+          },
+          {
+            "id": "P5",
+            "text": "售后服务体系与响应时效",
+            "page": null,
+            "max_score": 7,
+            "score": 0.0
+          },
+          {
+            "id": "P7",
+            "text": "项目团队配置",
+            "page": null,
+            "max_score": 5,
+            "score": 0.33
+          },
+          {
+            "id": "P8",
+            "text": "质量与安全保障措施",
+            "page": null,
+            "max_score": 5,
+            "score": 0.13
+          }
+        ],
+        "false_positive": [],
+        "fp_rate": 0.0
+      },
+      "project_id": 4,
+      "sections_total": 20,
+      "sections_filled": 20,
+      "compliance": {
+        "covered": 3,
+        "partial": 2,
+        "missing": 0
+      },
+      "pending_placeholders": 0
+    }
+  ],
+  "env": {
+    "health": {
+      "app": "商务智能体 · 标书生成平台",
+      "llm_base_url": "http://127.0.0.1:9011/v1",
+      "llm_model": "qwen3-32b-instruct",
+      "llm_embed_model": "bge-m3",
+      "ocr": {
+        "configured": "auto",
+        "active": "vlm",
+        "dpi": 200,
+        "min_chars_per_page": 30,
+        "max_pages": 300,
+        "vlm_model": "qwen3-32b-instruct"
+      },
+      "model": {
+        "base_url": "http://127.0.0.1:9011/v1",
+        "model": "qwen3-32b-instruct",
+        "embed_model": "bge-m3",
+        "chat_ok": true,
+        "embed_ok": true,
+        "embed_dim": 256
+      }
+    },
+    "ocr": {
+      "configured": "auto",
+      "active": "vlm",
+      "dpi": 200,
+      "min_chars_per_page": 30,
+      "max_pages": 300,
+      "vlm_model": "qwen3-32b-instruct"
+    }
+  },
+  "knowledge_uploaded": 10,
+  "hallucination_findings": {
+    "样本01_电子版_含表格.docx": [],
+    "样本02_电子版_跨页星号项.pdf": [],
+    "样本03_扫描件_无文本层.pdf": []
+  },
+  "summary": {
+    "star_recall": 0.083,
+    "qualification_recall": 0.167,
+    "scoring_recall": 0.5,
+    "hallucination_suspects": 0,
+    "samples": 3
+  },
+  "verdict": null
+}

@@ -170,6 +170,7 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 - [架构设计](docs/ARCHITECTURE.md)
 - [私有化部署](docs/DEPLOY.md)
 - [真实文件验收测试方案](docs/ACCEPTANCE_TEST.md) —— **投产前必读**
+- [验收模拟数据集](acceptance/README.md) —— 可重复生成的样本 + 自动比对脚本
 - [代码导航 Code Wiki](CODE_WIKI.md)
 
 ## 投产前的必要提醒

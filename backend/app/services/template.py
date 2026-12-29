@@ -1,11 +1,14 @@
 """标书导出模板：企业自有 Word 模板的存储、校验与渲染。
 
-渲染分两阶段，避开了 docxtpl 的 Subdoc（它依赖 docxcompose + pkg_resources，
-在部分 Python 版本上不可靠）：
+渲染分两阶段，不使用 docxtpl 的 Subdoc 接口（该接口依赖 docxcompose 的组合逻辑，
+API 在新版本上不兼容，会直接抛异常）：
 
   阶段一  docxtpl 渲染标量变量（项目名称、招标人、日期…）
           正文占位符 {{ content }} 被替换成一个唯一锚点字符串
   阶段二  python-docx 在锚点位置注入生成好的正文文档
+
+注意：docxcompose 仍是 docxtpl 的间接依赖（import docxtpl 时会被加载），
+但我们不再调用它，渲染链路不经过它。
 
 好处：正文的 Heading 1/2 样式由我们完全掌控，Word 目录域能正常抓到页码，
 模板作者只需要在需要放正文的地方写一个 {{ content }}。

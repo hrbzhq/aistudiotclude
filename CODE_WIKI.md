@@ -237,8 +237,9 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 | [_apply_linebreaks()](file:///workspace/backend/app/services/template.py#L233-L258) | L233 | 把 `w:t` 里的 `\n` 修补成 `<w:br/>`，否则多行变量在 Word 里不换行 |
 | [ensure_heading_styles()](file:///workspace/backend/app/services/template.py#L372-L388) | L372 | 用户模板缺 `Heading 1/2` 时补样式，否则目录域抓不到标题 |
 
-**为什么分两阶段**：docxtpl 官方的 `Subdoc` 依赖 `docxcompose`，后者依赖 `pkg_resources`，
-在新版 Python 上容易装不上或直接崩。两阶段渲染既绕开这个依赖，也让正文样式完全可控。
+**为什么分两阶段**：docxtpl 官方的 `Subdoc` 在 Python 3.14 + 新版 docxcompose 上实测直接抛异常，
+所以不用它，改为自己把正文 docx 的元素搬到锚点位置。`docxcompose` 仍是 `docxtpl` 的间接依赖
+（import 时会被加载），但渲染链路不经过它。两阶段方案的另一好处是正文样式完全可控。
 细节与踩坑记录见 [ARCHITECTURE.md](file:///workspace/docs/ARCHITECTURE.md#6-模板化导出exporterpy--templatepy)。
 
 ### 4.11 版本历史 [history.py](file:///workspace/backend/app/services/history.py)
