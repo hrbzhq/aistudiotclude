@@ -1,0 +1,119 @@
+"""ORM 模型。
+
+领域对象关系：
+    KnowledgeDoc 1─N KnowledgeChunk          企业知识库（资质/业绩/方案/模板）
+    Tender       1─N BidProject 1─N BidSection  招标项目 → 标书项目 → 章节
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+class KnowledgeDoc(Base):
+    """知识库文档：历史标书、资质证书、业绩合同、技术方案等。"""
+
+    __tablename__ = "knowledge_docs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(512))
+    # qualification / performance / contract / solution / template / other
+    category: Mapped[str] = mapped_column(String(32), default="other", index=True)
+    filename: Mapped[str] = mapped_column(String(512))
+    stored_path: Mapped[str] = mapped_column(String(1024))
+    char_count: Mapped[int] = mapped_column(Integer, default=0)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    # pending / ready / failed
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    chunks: Mapped[list["KnowledgeChunk"]] = relationship(
+        back_populates="doc", cascade="all, delete-orphan"
+    )
+
+
+class KnowledgeChunk(Base):
+    """知识库切片，embedding 以 float32 二进制存储。"""
+
+    __tablename__ = "knowledge_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    doc_id: Mapped[int] = mapped_column(ForeignKey("knowledge_docs.id", ondelete="CASCADE"), index=True)
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    page: Mapped[int] = mapped_column(Integer, default=0)
+    text: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+
+    doc: Mapped[KnowledgeDoc] = relationship(back_populates="chunks")
+
+
+class Tender(Base):
+    """招标文件及其结构化解析结果。"""
+
+    __tablename__ = "tenders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(512))
+    filename: Mapped[str] = mapped_column(String(512))
+    stored_path: Mapped[str] = mapped_column(String(1024))
+    page_count: Mapped[int] = mapped_column(Integer, default=0)
+    raw_text: Mapped[str] = mapped_column(Text, default="")
+    # 结构化抽取结果（JSON 字符串，见 services/extractor.py::TenderExtraction）
+    extracted_json: Mapped[str] = mapped_column(Text, default="{}")
+    # pending / parsing / ready / failed
+    parse_status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    parse_error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    projects: Mapped[list["BidProject"]] = relationship(
+        back_populates="tender", cascade="all, delete-orphan"
+    )
+
+
+class BidProject(Base):
+    """投标项目（一份标书）。"""
+
+    __tablename__ = "bid_projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tender_id: Mapped[int] = mapped_column(ForeignKey("tenders.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(512))
+    # draft / outlined / generating / done
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)
+    compliance_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    tender: Mapped[Tender] = relationship(back_populates="projects")
+    sections: Mapped[list["BidSection"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan", order_by="BidSection.seq"
+    )
+
+
+class BidSection(Base):
+    """标书章节。level=1 为一级标题，依此类推。"""
+
+    __tablename__ = "bid_sections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("bid_projects.id", ondelete="CASCADE"), index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    level: Mapped[int] = mapped_column(Integer, default=1)
+    title: Mapped[str] = mapped_column(String(512))
+    # 该章节要覆盖的招标要求（星号项 / 评分点）编号，逗号分隔
+    requirement_refs: Mapped[str] = mapped_column(Text, default="")
+    intent: Mapped[str] = mapped_column(Text, default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    word_count: Mapped[int] = mapped_column(Integer, default=0)
+    # empty / generating / ready / failed
+    status: Mapped[str] = mapped_column(String(16), default="empty", index=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+
+    project: Mapped[BidProject] = relationship(back_populates="sections")

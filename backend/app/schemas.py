@@ -1,0 +1,164 @@
+"""Pydantic 数据结构：API 出入参 + 招标文件抽取结果 Schema。"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+
+# --------------------------------------------------------------------------
+# 招标文件结构化抽取结果
+# --------------------------------------------------------------------------
+class StarRequirement(BaseModel):
+    """星号项 / 否决项 —— 漏一条即废标，是全系统最高优先级的对象。"""
+
+    id: str = Field(description="形如 S1、S2，由抽取阶段生成")
+    content: str = Field(description="原文表述，尽量逐字保留")
+    category: str = Field(default="其他", description="资格/技术/商务/格式/其他")
+    is_star: bool = Field(default=True, description="是否为星号或否决条款")
+
+
+class QualificationItem(BaseModel):
+    id: str = Field(description="形如 Q1")
+    name: str = Field(description="资质名称，如 建筑工程施工总承包二级")
+    requirement: str = Field(default="", description="具体要求原文")
+    mandatory: bool = Field(default=True, description="是否为强制性/否决性要求")
+
+
+class ScoringItem(BaseModel):
+    id: str = Field(description="形如 P1")
+    category: str = Field(default="", description="评分大类，如 商务部分/技术部分")
+    item: str = Field(description="评分项名称")
+    max_score: float = Field(default=0, description="满分分值")
+    criteria: str = Field(default="", description="评分标准原文")
+
+
+class TenderExtraction(BaseModel):
+    """一份招标文件解析后的完整结构化结果。"""
+
+    project_name: str = ""
+    project_code: str = ""
+    tenderer: str = Field(default="", description="招标人")
+    agency: str = Field(default="", description="代理机构")
+    budget: str = ""
+    bid_deadline: str = Field(default="", description="投标截止时间")
+    bid_bond: str = Field(default="", description="投标保证金要求")
+    project_scope: str = Field(default="", description="项目概况与招标范围")
+
+    star_requirements: list[StarRequirement] = Field(default_factory=list)
+    qualifications: list[QualificationItem] = Field(default_factory=list)
+    scoring_items: list[ScoringItem] = Field(default_factory=list)
+    format_requirements: list[str] = Field(default_factory=list)
+    required_documents: list[str] = Field(default_factory=list)
+    response_points: list[str] = Field(default_factory=list, description="需逐条响应的实质性要求")
+    notes: list[str] = Field(default_factory=list, description="其他风险提示")
+
+
+# --------------------------------------------------------------------------
+# 知识库
+# --------------------------------------------------------------------------
+class KnowledgeDocOut(BaseModel):
+    id: int
+    title: str
+    category: str
+    filename: str
+    char_count: int
+    chunk_count: int
+    status: str
+    error: str = ""
+    created_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class KnowledgeSearchRequest(BaseModel):
+    query: str
+    top_k: int = 6
+    categories: list[str] | None = None
+
+
+class KnowledgeSearchHit(BaseModel):
+    doc_id: int
+    doc_title: str
+    category: str
+    chunk_id: int
+    page: int
+    score: float
+    text: str
+
+
+# --------------------------------------------------------------------------
+# 招标 / 标书
+# --------------------------------------------------------------------------
+class TenderOut(BaseModel):
+    id: int
+    name: str
+    filename: str
+    page_count: int
+    parse_status: str
+    parse_error: str = ""
+    extracted: TenderExtraction = Field(default_factory=TenderExtraction)
+    created_at: datetime | None = None
+
+
+class ProjectCreate(BaseModel):
+    tender_id: int
+    name: str | None = None
+
+
+class SectionOut(BaseModel):
+    id: int
+    seq: int
+    level: int
+    title: str
+    intent: str = ""
+    requirement_refs: str = ""
+    content: str = ""
+    word_count: int
+    status: str
+    error: str = ""
+
+    model_config = {"from_attributes": True}
+
+
+class ProjectOut(BaseModel):
+    id: int
+    tender_id: int
+    name: str
+    status: str
+    created_at: datetime | None = None
+    sections: list[SectionOut] = Field(default_factory=list)
+
+
+class SectionUpdate(BaseModel):
+    title: str | None = None
+    content: str | None = None
+    intent: str | None = None
+
+
+class GenerateRequest(BaseModel):
+    words: int | None = Field(default=None, description="目标字数，默认取配置")
+    top_k: int | None = Field(default=None, description="检索素材条数")
+    extra_instruction: str = Field(default="", description="额外写作要求")
+
+
+class RewriteRequest(BaseModel):
+    instruction: str = Field(description="改写要求，如 更简洁、强化技术细节、贴合评分点")
+
+
+class ComplianceItemOut(BaseModel):
+    requirement_id: str
+    content: str
+    category: str
+    status: str = Field(description="covered / partial / missing")
+    evidence: str = ""
+    section_id: int | None = None
+
+
+class ComplianceReport(BaseModel):
+    total: int = 0
+    covered: int = 0
+    partial: int = 0
+    missing: int = 0
+    items: list[ComplianceItemOut] = Field(default_factory=list)

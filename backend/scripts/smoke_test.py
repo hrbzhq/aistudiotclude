@@ -1,0 +1,213 @@
+"""端到端冒烟测试：造一份招标文件，跑通 解析→目录→生成→校验→导出。
+
+前置：后端已启动，且 LLM_BASE_URL 指向可用模型（或 scripts/mock_llm.py）。
+
+    python scripts/smoke_test.py --base http://127.0.0.1:8099
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+import httpx
+from docx import Document
+
+TENDER_SAMPLE = """某某产业园区智能化系统建设项目 招标文件
+
+第一章 招标公告
+项目编号：ZB-2026-0815
+招标人：某某产业园区管理委员会
+招标代理机构：某某招标代理有限公司
+项目预算：人民币 860 万元
+投标截止时间：2026 年 09 月 10 日 09:30
+投标保证金：人民币 10 万元，须在投标截止时间前到账
+
+第二章 投标人资格要求
+★投标人须具备电子与智能化工程专业承包二级及以上资质。
+★投标人须具备有效的 ISO9001 质量管理体系认证。
+★近三年须具有不少于 2 个单项合同额 300 万元以上的类似项目业绩。
+▲投标人须提供所投视频监控设备的原厂授权书及售后服务承诺函。
+
+第三章 技术要求
+▲技术方案须包含与园区现有管理平台的对接方案，否则视为无效投标。
+视频监控系统须支持 GB/T 28181 协议，存储不少于 30 天。
+门禁一卡通系统须支持人脸识别与刷卡双模。
+
+第四章 评分办法
+商务部分（20 分）：类似业绩 10 分，每提供 1 个有效业绩得 2 分，最高 10 分。
+技术部分（40 分）：技术方案完整性 25 分，项目实施方案 15 分。
+价格部分（40 分）：经评审最低投标报价为评标基准价。
+
+第五章 投标文件格式要求
+投标文件正本一份、副本四份，采用 A4 纸双面打印。
+正本与副本分别密封，封口处加盖投标人公章。
+投标文件须逐页编制页码并装订成册，未按要求密封的投标文件将被否决。
+
+第六章 投标文件组成
+投标函及投标函附录、法定代表人身份证明及授权委托书、资格证明文件、
+商务及技术响应文件、投标报价明细表。
+"""
+
+KNOWLEDGE_SAMPLE = """某某公司智能安防项目业绩说明
+
+项目名称：某某科技园区视频监控系统升级改造项目
+合同金额：人民币 420 万元
+签订时间：2024 年 5 月
+建设单位：某某科技园区运营管理有限公司
+项目内容：园区 320 路高清视频监控点位改造、存储扩容至 60 天、接入园区统一管理平台。
+验收情况：2024 年 11 月一次性通过验收，用户评价优良。
+
+项目名称：某某医院智能化弱电系统集成项目
+合同金额：人民币 680 万元
+签订时间：2023 年 8 月
+建设单位：某某市第一人民医院
+项目内容：综合布线、门禁一卡通、视频监控、机房工程整体集成。
+验收情况：2024 年 3 月通过竣工验收，运行稳定。
+
+企业资质情况
+电子与智能化工程专业承包二级，证书编号【待补充：证书编号】，有效期至 2028 年。
+ISO9001 质量管理体系认证，证书编号【待补充：证书编号】，有效期至 2027 年。
+"""
+
+
+def make_docx(path: Path, content: str, title: str) -> Path:
+    doc = Document()
+    doc.add_heading(title, level=1)
+    for line in content.split("\n"):
+        doc.add_paragraph(line)
+    doc.save(str(path))
+    return path
+
+
+def wait_for(fn, label: str, timeout: float = 120.0, interval: float = 2.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        result = fn()
+        if result is not None:
+            return result
+        time.sleep(interval)
+    raise TimeoutError(f"{label} 超时")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default="http://127.0.0.1:8099")
+    ap.add_argument("--tmp", default="/tmp/smoke")
+    args = ap.parse_args()
+
+    base = args.base.rstrip("/")
+    tmp = Path(args.tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    client = httpx.Client(base_url=base, timeout=180.0)
+
+    print("1) 健康检查")
+    health = client.get("/api/system/health", params={"probe_model": True}).json()
+    if not health.get("model", {}).get("chat_ok"):
+        print("   模型服务不可用:", health.get("model"))
+        return 1
+    print("   OK")
+
+    print("2) 上传知识库文档")
+    kb_file = make_docx(tmp / "业绩说明.docx", KNOWLEDGE_SAMPLE, "企业业绩与资质说明")
+    resp = client.post(
+        "/api/knowledge/documents",
+        files={"file": (kb_file.name, kb_file.read_bytes())},
+        data={"title": "企业业绩与资质说明", "category": "performance"},
+    )
+    resp.raise_for_status()
+    doc_id = resp.json()["id"]
+
+    def kb_ready():
+        for item in client.get("/api/knowledge/documents").json():
+            if item["id"] == doc_id and item["status"] in {"ready", "failed"}:
+                return item
+        return None
+
+    kb = wait_for(kb_ready, "知识库入库")
+    if kb["status"] != "ready":
+        print("   入库失败:", kb["error"])
+        return 1
+    print(f"   OK，切片 {kb['chunk_count']} 条")
+
+    print("3) 检索验证")
+    hits = client.post(
+        "/api/knowledge/search", json={"query": "视频监控 业绩 合同金额", "top_k": 3}
+    ).json()
+    print(f"   OK，命中 {len(hits)} 条")
+    if not hits:
+        print("   警告：检索无命中，请检查 embedding 服务")
+
+    print("4) 上传招标文件")
+    tender_file = make_docx(tmp / "招标文件.docx", TENDER_SAMPLE, "招标文件")
+    resp = client.post(
+        "/api/tenders",
+        files={"file": (tender_file.name, tender_file.read_bytes())},
+        data={"name": "智能化系统建设项目"},
+    )
+    resp.raise_for_status()
+    tender_id = resp.json()["id"]
+
+    def tender_ready():
+        data = client.get(f"/api/tenders/{tender_id}").json()
+        if data["parse_status"] in {"ready", "failed"}:
+            return data
+        return None
+
+    tender = wait_for(tender_ready, "招标文件解析", timeout=180)
+    if tender["parse_status"] != "ready":
+        print("   解析失败:", tender["parse_error"])
+        return 1
+    extracted = tender["extracted"]
+    print(
+        f"   OK，星号项 {len(extracted['star_requirements'])} 条，"
+        f"资质 {len(extracted['qualifications'])} 条，"
+        f"评分项 {len(extracted['scoring_items'])} 条"
+    )
+
+    print("5) 创建标书项目")
+    project = client.post("/api/projects", json={"tender_id": tender_id}).json()
+    project_id = project["id"]
+    print(f"   OK，项目 id={project_id}")
+
+    print("6) 生成目录")
+    project = client.post(f"/api/projects/{project_id}/outline").json()
+    print(f"   OK，共 {len(project['sections'])} 个章节")
+
+    print("7) 批量生成章节")
+    client.post(f"/api/projects/{project_id}/generate")
+    wait_for(
+        lambda: (
+            client.get(f"/api/projects/{project_id}").json()
+            if all(s["status"] in {"ready", "failed"} for s in client.get(f"/api/projects/{project_id}").json()["sections"])
+            else None
+        ),
+        "章节生成",
+        timeout=300,
+    )
+    project = client.get(f"/api/projects/{project_id}").json()
+    filled = sum(1 for s in project["sections"] if s["content"].strip())
+    print(f"   OK，已填充 {filled}/{len(project['sections'])} 章")
+
+    print("8) 合规校验")
+    report = client.post(f"/api/projects/{project_id}/compliance").json()
+    print(
+        f"   OK，覆盖 {report['covered']} / 部分 {report['partial']} / 缺失 {report['missing']}"
+    )
+
+    print("9) 导出 Word")
+    resp = client.post(f"/api/projects/{project_id}/export", params={"bidder_name": "某某智能科技有限公司"})
+    resp.raise_for_status()
+    out = tmp / "标书.docx"
+    out.write_bytes(resp.content)
+    print(f"   OK，{out} ({len(resp.content)} bytes)")
+
+    print("\n全部通过。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

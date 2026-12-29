@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>商务智能体 · 标书生成平台</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">标</span>
+      <div>
+        <h1>商务智能体</h1>
+        <p>私有化 AI 标书生成平台</p>
+      </div>
+    </div>
+    <div class="status" id="health">
+      <span class="dot" id="health-dot"></span>
+      <span id="health-text">检测中…</span>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar">
+      <button class="nav-item active" data-view="knowledge">知识库</button>
+      <button class="nav-item" data-view="tender">招标解析</button>
+      <button class="nav-item" data-view="project">标书生成</button>
+      <a class="nav-item doc-link" href="/docs" target="_blank" rel="noopener">API 文档</a>
+    </nav>
+
+    <main class="content">
+      <!-- ==================== 知识库 ==================== -->
+      <section class="view active" id="view-knowledge">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>企业知识库</h2>
+            <span class="hint" id="kb-stats"></span>
+          </div>
+          <form class="upload-row" id="kb-form">
+            <input type="file" name="file" accept=".pdf,.docx,.txt,.md" required />
+            <input type="text" name="title" placeholder="文档标题（可留空）" />
+            <select name="category">
+              <option value="qualification">资质证书</option>
+              <option value="performance" selected>业绩 / 中标</option>
+              <option value="contract">合同</option>
+              <option value="solution">技术方案</option>
+              <option value="template">标书模板</option>
+              <option value="other">其他</option>
+            </select>
+            <button type="submit" class="primary">上传并入库</button>
+          </form>
+
+          <div class="panel sub">
+            <h3>检索测试</h3>
+            <form class="search-row" id="kb-search-form">
+              <input type="text" name="query" placeholder="例如：视频监控 业绩 合同金额" required />
+              <button type="submit">语义检索</button>
+            </form>
+            <div id="kb-search-result" class="list"></div>
+          </div>
+
+          <div class="panel sub">
+            <h3>已入库文档</h3>
+            <div id="kb-list" class="list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 招标解析 ==================== -->
+      <section class="view" id="view-tender">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>招标文件解析</h2>
+            <span class="hint">上传后自动抽取星号项、资质门槛、评分细则</span>
+          </div>
+          <form class="upload-row" id="tender-form">
+            <input type="file" name="file" accept=".pdf,.docx,.txt,.md" required />
+            <input type="text" name="name" placeholder="项目简称（可留空）" />
+            <button type="submit" class="primary">上传并解析</button>
+          </form>
+          <div id="tender-list" class="list"></div>
+          <div id="tender-detail" class="detail"></div>
+        </div>
+      </section>
+
+      <!-- ==================== 标书生成 ==================== -->
+      <section class="view" id="view-project">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>标书生成</h2>
+            <div class="actions">
+              <select id="project-tender"></select>
+              <button class="primary" id="btn-create-project">新建标书</button>
+            </div>
+          </div>
+          <div id="project-list" class="list"></div>
+
+          <div id="project-workspace" class="workspace hidden">
+            <div class="ws-head">
+              <h3 id="ws-title"></h3>
+              <div class="actions">
+                <button id="btn-outline">生成目录</button>
+                <button id="btn-generate-all" class="primary">批量生成</button>
+                <button id="btn-compliance">合规校验</button>
+                <button id="btn-export" class="export">导出 Word</button>
+              </div>
+            </div>
+
+            <div class="ws-body">
+              <aside class="outline-pane">
+                <div id="outline-list" class="outline-list"></div>
+              </aside>
+              <div class="editor-pane">
+                <input id="section-title" class="section-title" placeholder="章节标题" />
+                <div class="section-meta">
+                  <span id="section-refs" class="tag"></span>
+                  <span id="section-intent" class="intent"></span>
+                </div>
+                <textarea id="section-content" placeholder="章节正文。可点「生成本章」由 AI 起草，也可以手工编辑。"></textarea>
+                <div class="editor-actions">
+                  <input id="gen-words" type="number" value="900" min="200" max="5000" title="目标字数" />
+                  <button id="btn-gen-section" class="primary">生成本章</button>
+                  <input id="rewrite-instruction" placeholder="改写要求，如：更简洁 / 强化技术细节" />
+                  <button id="btn-rewrite">AI 改写</button>
+                  <button id="btn-save-section">保存</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="compliance-panel" class="compliance hidden"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,11 +1,129 @@
-<div align="center">
+# 商务智能体 · 私有化 AI 标书生成平台
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+面向企业投标场景的**纯私有化** AI 标书生成系统。所有招标文件、企业资质、业绩数据都留在自有服务器内，
+只把文本送给内网模型服务，不出企业边界。
 
-  <h1>Built with AI Studio</h2>
+核心工作流：
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+```
+招标文件上传 → 结构化解析 → 目录规划 → 章节生成 → AI 改写 → 合规校验 → Word 导出
+```
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## 能力范围
 
-</div>
+| 模块 | 说明 |
+|------|------|
+| 招标文件解析 | PDF/Word 自动抽取项目信息、**星号项/否决项**、资质门槛、评分细则、格式要求、截止时间 |
+| 目录规划 | 依据招标要求自动生成两级标书目录，并把每条要求强制分配到具体章节 |
+| 章节生成 | 结合企业知识库 RAG 检索素材，逐章起草正文 |
+| AI 改写 | 按指令重写章节（更简洁 / 强化技术细节 / 贴合评分点） |
+| 合规校验 | 逐条核查星号项是否被响应，输出 **已响应 / 部分响应 / 未响应** 三态报告 |
+| Word 导出 | 生成带封面、目录域、公文版式的 .docx，待补充项统一标为 `【待补充：xxx】` |
+| 企业知识库 | 资质证书、业绩合同、技术方案入库并向量化，支持语义检索 |
+
+## 快速开始
+
+```bash
+# 1. 安装依赖
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
+
+# 2. 配置模型服务（内网 OpenAI 兼容网关）
+cp backend/.env.example backend/.env
+# 编辑 backend/.env，填写 LLM_BASE_URL / LLM_MODEL / LLM_EMBED_MODEL
+
+# 3. 启动
+cd backend
+../.venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8080
+```
+
+访问 <http://localhost:8080> 使用界面，<http://localhost:8080/docs> 查看 API 文档。
+
+### 没有模型也能先跑通
+
+```bash
+# 终端 A：启动 Mock 模型（返回假数据，仅供联调）
+python backend/scripts/mock_llm.py --port 9011
+# 把 backend/.env 里的 LLM_BASE_URL 改成 http://127.0.0.1:9011/v1
+
+# 终端 B：启动服务
+cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080
+
+# 终端 C：端到端自测
+python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
+```
+
+冒烟测试会造一份招标文件与业绩资料，跑完 解析→目录→生成→校验→导出 全流程并落盘 .docx。
+
+## 目录结构
+
+```
+.
+├── backend/
+│   ├── app/
+│   │   ├── main.py              FastAPI 入口，挂载路由与前端静态资源
+│   │   ├── config.py            全部配置项，环境变量覆盖
+│   │   ├── db.py                引擎 / 会话 / 建表
+│   │   ├── models.py            ORM：知识库、招标文件、标书项目、章节
+│   │   ├── schemas.py           Pydantic：API 出入参 + 抽取结果 Schema
+│   │   ├── jobs.py              后台作业（解析、入库、批量生成、校验）
+│   │   ├── api/                 HTTP 路由层，只做校验与编排
+│   │   │   ├── system.py        健康检查（含模型连通性探测）
+│   │   │   ├── knowledge.py     知识库上传/列表/删除/检索
+│   │   │   ├── tender.py        招标文件上传/解析/详情
+│   │   │   └── project.py       目录、章节生成、改写、校验、导出
+│   │   └── services/            领域服务层
+│   │       ├── llm.py           OpenAI 兼容客户端（chat / JSON / embedding）
+│   │       ├── parser.py        PDF/DOCX 解析与切片
+│   │       ├── extractor.py     招标文件结构化抽取（规则预扫描 + LLM）
+│   │       ├── knowledge.py     知识库入库与向量检索
+│   │       ├── outline.py       目录规划
+│   │       ├── generator.py     章节生成与改写
+│   │       ├── compliance.py    星号项响应核查
+│   │       └── exporter.py      Word 渲染
+│   ├── scripts/
+│   │   ├── mock_llm.py          Mock 模型服务（联调用）
+│   │   └── smoke_test.py        端到端冒烟测试
+│   ├── requirements.txt
+│   └── .env.example
+├── frontend/                    原生 JS 单页界面（无构建步骤）
+├── docs/
+│   ├── ARCHITECTURE.md          架构设计、数据模型、Prompt 策略
+│   └── DEPLOY.md                私有化部署、模型选型、运维
+├── Dockerfile
+└── docker-compose.yml
+```
+
+## API 速览
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/system/health?probe_model=true` | 健康检查，探测模型服务 |
+| POST | `/api/knowledge/documents` | 上传知识库文档（multipart） |
+| GET | `/api/knowledge/documents` | 文档列表 |
+| POST | `/api/knowledge/search` | 语义检索 |
+| POST | `/api/tenders` | 上传招标文件，后台解析 |
+| GET | `/api/tenders/{id}` | 查看结构化抽取结果 |
+| POST | `/api/projects` | 基于招标文件创建标书项目 |
+| POST | `/api/projects/{id}/outline` | 生成/重建目录 |
+| POST | `/api/sections/{id}/generate` | 生成单章节 |
+| POST | `/api/sections/{id}/rewrite` | AI 改写 |
+| POST | `/api/projects/{id}/generate` | 批量生成全部空章节（后台） |
+| POST | `/api/projects/{id}/compliance` | 运行合规校验 |
+| POST | `/api/projects/{id}/export` | 导出 Word |
+
+完整定义见 `/docs`（Swagger UI）。
+
+## 设计上必须知道的三件事
+
+1. **AI 不编造事实**。资质编号、证书有效期、合同金额、业绩数据一律要求来自知识库素材，
+   缺失时输出 `【待补充：xxx】` 占位。导出前用 `/api/projects/{id}/pending-placeholders` 统计剩余占位数，必须清零。
+2. **合规校验是参考，不是免责**。AI 判定 `covered` 也可能实际不满足，递交前必须人工复核，
+   尤其是星号项与格式、密封、签章要求。
+3. **导出件必须人工排版终审**。系统保证结构、标题层级、目录域可用，但字体微调、签章位置、
+   装订顺序仍需按招标文件逐项核对。
+
+## 文档
+
+- [架构设计](docs/ARCHITECTURE.md)
+- [私有化部署](docs/DEPLOY.md)

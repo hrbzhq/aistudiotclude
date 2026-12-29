@@ -1,252 +1,343 @@
-# Code Wiki — AI Studio 项目
+# Code Wiki · 商务智能体（私有化 AI 标书生成平台）
 
-## 1. 项目概述
-
-| 属性 | 说明 |
-|------|------|
-| **项目名称** | aistudiotclude |
-| **项目来源** | [Google AI Studio](https://aistudio.google.com/apps) |
-| **远程仓库** | https://github.com/hrbzhq/aistudiotclude |
-| **当前版本** | Initial Commit |
-| **最后更新** | 2026-08-18 |
-
-### 1.1 项目简介
-
-本项目是一个基于 **Google AI Studio** 构建的 AI 应用项目。AI Studio 是 Google 提供的一站式平台，旨在帮助开发者以最快的速度将 Prompt 转化为基于 Gemini 模型的生产级应用。
-
-当前仓库处于项目初始化阶段，包含 AI Studio 生成的初始模板结构。
+本文是**代码导航手册**：讲清楚每个文件干什么、关键函数在哪、模块之间怎么调用。
+设计动机与取舍见 [架构设计](file:///workspace/docs/ARCHITECTURE.md)，部署运维见 [部署指南](file:///workspace/docs/DEPLOY.md)。
 
 ---
 
-## 2. 项目架构
+## 一、项目概览
 
-### 2.1 技术栈
+| 属性 | 值 |
+|------|-----|
+| 定位 | 面向企业投标场景的**纯私有化** AI 标书生成系统 |
+| 后端 | Python 3.10+ / FastAPI / SQLAlchemy 2.0 / SQLite |
+| 模型接入 | 任意 OpenAI 兼容服务（vLLM / Ollama / Xinference / 自建网关） |
+| 前端 | 原生 JS 单页，无构建步骤 |
+| 主工作流 | 招标解析 → 目录规划 → 章节生成 → AI 改写 → 合规校验 → Word 导出 |
 
-| 类别 | 技术 | 说明 |
-|------|------|------|
-| **AI 模型** | Google Gemini | 通过 AI Studio 平台访问 |
-| **开发平台** | AI Studio | Prompt 到生产的一体化平台 |
-| **版本控制** | Git | 远程托管于 GitHub |
-
-### 2.2 目录结构
-
-```
-aistudiotclude/
-├── README.md              # 项目说明文件（AI Studio 模板页面）
-├── .git/                  # Git 版本控制目录
-│   ├── HEAD              # 当前分支指向
-│   ├── config            # Git 配置
-│   └── refs/             # 引用（分支、标签）
-└── (待扩展源码目录)       # AI Studio 应用生成的代码
-```
-
-> **注意**：当前仓库仅包含 AI Studio 的初始模板。完整的 AI Studio 应用通常会在后续生成以下结构：
-> - `src/` — 应用源代码
-> - `config/` — 配置文件
-> - `prompts/` — Prompt 模板
-> - `tests/` — 测试代码
-
-### 2.3 架构图（预期）
-
-```
-┌─────────────────────────────────────────────┐
-│              AI Studio Application          │
-├─────────────────────────────────────────────┤
-│  ┌───────────┐  ┌───────────┐  ┌─────────┐ │
-│  │  Prompt   │  │  Config   │  │  Tests  │ │
-│  │  Modules  │  │  Modules  │  │ Suite   │ │
-│  └───────────┘  └───────────┘  └─────────┘ │
-├─────────────────────────────────────────────┤
-│           AI Studio Runtime Layer           │
-├─────────────────────────────────────────────┤
-│         Google Gemini Model Access          │
-└─────────────────────────────────────────────┘
-```
+技术选型的第一原则是**零外部 SaaS 依赖**：不引入 Redis、向量数据库、消息队列，
+全部状态落在 `backend/data/` 一个目录里，客户现场一条命令即可跑起来。
 
 ---
 
-## 3. 主要模块与职责
+## 二、目录结构
 
-### 3.1 当前模块
+```
+/workspace
+├── backend/app/
+│   ├── main.py          FastAPI 入口（lifespan 建表、挂路由、托管前端）
+│   ├── config.py        全部配置（pydantic-settings，环境变量覆盖）
+│   ├── db.py            引擎、会话工厂、Base、init_db
+│   ├── models.py        ORM 模型（5 张表）
+│   ├── schemas.py       Pydantic 出入参与抽取结果 Schema
+│   ├── jobs.py          后台作业（独立 DB 会话）
+│   ├── api/             HTTP 路由层
+│   └── services/        领域服务层
+├── backend/scripts/
+│   ├── mock_llm.py      Mock 模型服务（无 GPU 也能联调）
+│   └── smoke_test.py    端到端冒烟测试
+├── frontend/            单页界面
+├── docs/                架构与部署文档
+├── Dockerfile / docker-compose.yml
+└── README.md
+```
 
-| 模块 | 路径 | 职责 |
-|------|------|------|
-| **项目入口** | [README.md](file:///workspace/README.md) | 项目介绍、AI Studio 品牌展示、快速入门链接 |
-| **版本控制** | `.git/` | 管理代码变更、分支管理 |
-
-### 3.2 预期模块（AI Studio 标准结构）
-
-| 模块 | 路径 | 职责 |
-|------|------|------|
-| **主应用** | `src/main.*` | 应用入口点，初始化 AI 模型和服务 |
-| **Prompt 处理** | `src/prompts/` | 管理 Prompt 模板、变量注入、格式化 |
-| **模型调用** | `src/models/` | 封装 Gemini API 调用、响应处理 |
-| **配置管理** | `src/config/` | 管理 API Key、模型参数、环境配置 |
-| **工具函数** | `src/utils/` | 通用辅助函数、日志记录、错误处理 |
+**分层约定**：`api/` 只做参数校验与编排，不写业务逻辑；业务逻辑全在 `services/`；
+耗时任务统一放 `jobs.py` 用独立会话执行。
 
 ---
 
-## 4. 关键类与函数
+## 三、核心数据模型
 
-> **当前状态**：项目尚未生成源代码文件。以下为 AI Studio 应用中常见的关键组件说明。
+[models.py](file:///workspace/backend/app/models.py) 共 5 张表，关系如下：
 
-### 4.1 核心类（预期）
+```
+KnowledgeDoc ──1:N──> KnowledgeChunk
+  (知识库文档)          (切片 + float32 向量)
 
-| 类名 | 职责 | 所在模块 |
+Tender ──1:N──> BidProject ──1:N──> BidSection
+(招标文件)        (标书项目)          (章节)
+```
+
+| 模型 | 行号 | 关键字段 |
 |------|------|----------|
-| `AIController` | 控制器入口，接收请求并调度 AI 任务 | `src/main.*` |
-| `PromptEngine` | Prompt 模板渲染与变量注入引擎 | `src/prompts/` |
-| `ModelClient` | Gemini 模型 API 客户端封装 | `src/models/` |
-| `ConfigManager` | 配置集中管理，支持环境变量覆盖 | `src/config/` |
+| [KnowledgeDoc](file:///workspace/backend/app/models.py#L18-L39) | L18 | `category`（资质/业绩/合同/方案/模板）、`status`、`chunk_count` |
+| [KnowledgeChunk](file:///workspace/backend/app/models.py#L41-L54) | L41 | `text`、`embedding`（归一化 float32 二进制）、`page` |
+| [Tender](file:///workspace/backend/app/models.py#L56-L77) | L56 | `raw_text`、`extracted_json`（结构化抽取结果）、`parse_status` |
+| [BidProject](file:///workspace/backend/app/models.py#L79-L96) | L79 | `tender_id`、`compliance_json`（最近一次校验报告）、`status` |
+| [BidSection](file:///workspace/backend/app/models.py#L98-L115) | L98 | `level`、**`requirement_refs`**、`intent`、`content`、`status` |
 
-### 4.2 关键函数（预期）
+### 关键设计：`requirement_refs`
 
-| 函数名 | 功能描述 | 参数 | 返回值 |
-|--------|----------|------|--------|
-| `generateResponse()` | 发送 Prompt 获取 AI 响应 | `prompt: string`, `config: ModelConfig` | `Promise<AIResponse>` |
-| `renderPrompt()` | 渲染 Prompt 模板 | `template: string`, `variables: object` | `string` |
-| `initModel()` | 初始化 AI 模型连接 | `apiKey: string`, `modelId: string` | `ModelInstance` |
+见 [models.py#L110-L111](file:///workspace/backend/app/models.py#L110-L111)。这一列存逗号分隔的要求编号
+（`S1` 星号项 / `Q1` 资质 / `P1` 评分项），是贯穿全系统的**连接键**：
+
+- 目录规划时由模型填写 → [outline.py](file:///workspace/backend/app/services/outline.py)
+- 章节生成时还原成要求原文注入 prompt → [_requirement_text()](file:///workspace/backend/app/services/generator.py#L161-L188)
+- 合规校验时反查「哪些章节在响应这条要求」→ [_build_ref_map()](file:///workspace/backend/app/services/compliance.py#L149-L158)
 
 ---
 
-## 5. 依赖关系
+## 四、服务层逐个说明
 
-### 5.1 外部依赖
+### 4.1 模型适配层 [llm.py](file:///workspace/backend/app/services/llm.py)
 
-| 依赖 | 类型 | 说明 |
+唯一与模型服务通信的模块，只依赖 OpenAI 兼容协议。换模型只改 `.env`。
+
+| 函数 | 行号 | 职责 |
 |------|------|------|
-| **Google AI Studio** | 平台依赖 | 核心开发平台，提供模型访问和部署能力 |
-| **Gemini API** | 服务依赖 | Google 大语言模型 API |
-| **Git** | 工具依赖 | 版本控制 |
+| [LLMError](file:///workspace/backend/app/services/llm.py#L24-L25) | L24 | 统一异常类型，上层全部按它捕获 |
+| [chat()](file:///workspace/backend/app/services/llm.py#L39-L77) | L39 | `/chat/completions`，返回文本 |
+| [_extract_json()](file:///workspace/backend/app/services/llm.py#L81-L123) | L81 | **从模型输出中稳健抠 JSON**：先试 ```` ```json ```` 包裹，再退化为括号配对扫描 |
+| [chat_json()](file:///workspace/backend/app/services/llm.py#L126-L163) | L126 | 要求 JSON 输出，解析失败追加纠正提示重试 |
+| [embed()](file:///workspace/backend/app/services/llm.py#L166-L192) | L166 | `/embeddings`，按 batch 分批 |
+| [health()](file:///workspace/backend/app/services/llm.py#L195-L221) | L195 | 探测 chat + embed 是否都可用 |
 
-### 5.2 模块依赖图（预期）
+`_extract_json` 是这里最值得注意的实现：模型经常在 JSON 前后夹解释文字、或用 Markdown 代码块包裹，
+直接 `json.loads` 会大面积失败。括号配对扫描能处理嵌套与字符串内的括号。
 
-```
-main.* ────> models/* ────> Google Gemini API
-  │              ▲
-  │              │
-  └──> prompts/* ──┘
-  │
-  └──> config/*
-  │
-  └──> utils/*
-```
+### 4.2 文档解析 [parser.py](file:///workspace/backend/app/services/parser.py)
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [ParsedDoc](file:///workspace/backend/app/services/parser.py#L18-L22) | L18 | 解析结果：`text` + `page_count` + `pages`（保留页码便于溯源） |
+| [parse_document()](file:///workspace/backend/app/services/parser.py#L28-L41) | L28 | 按后缀分发 PDF / DOCX / TXT |
+| [_parse_pdf()](file:///workspace/backend/app/services/parser.py#L44-L60) | L44 | PyMuPDF 逐页取文本；**无文本层直接报错并提示先做 OCR** |
+| [_parse_docx()](file:///workspace/backend/app/services/parser.py#L63-L95) | L63 | 段落 + 表格；表格转 Markdown（评分表大量存在于表格里） |
+| [split_text()](file:///workspace/backend/app/services/parser.py#L108-L141) | L108 | 按段落边界切片，带 overlap 保语义连贯 |
+| [window_text()](file:///workspace/backend/app/services/parser.py#L144-L159) | L144 | 长招标文件分窗，尽量在换行处断开 |
+
+### 4.3 招标文件抽取 [extractor.py](file:///workspace/backend/app/services/extractor.py)
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [prescan()](file:///workspace/backend/app/services/extractor.py#L35-L40) | L35 | 正则预扫描 `★ ▲ 否决投标 视为无效 实质性要求`、截止时间、保证金 |
+| [extract()](file:///workspace/backend/app/services/extractor.py#L86-L116) | L86 | 分窗抽取主流程 |
+| [_merge()](file:///workspace/backend/app/services/extractor.py#L119-L229) | L119 | 多窗结果合并去重；**规则候选兜底补入星号项** |
+| [to_json()](file:///workspace/backend/app/services/extractor.py#L252-L253) / [from_json()](file:///workspace/backend/app/services/extractor.py#L256-L260) | L252/L256 | 与 `Tender.extracted_json` 互转 |
+
+抽取采用「规则预扫描 + LLM 分窗」两步，而不是直接扔给模型：
+预扫描给出高召回候选清单塞进每个窗口的 prompt，显著降低长文档漏项率。
+合并阶段若预扫描命中的候选在模型输出里找不到，**直接补入** `star_requirements`。
+
+> 这是刻意的「偏心」设计：星号项误报的成本是人工看一眼，漏报的成本是废标。
+
+抽取结果 Schema 定义在 [schemas.py](file:///workspace/backend/app/schemas.py#L13-L58)：
+`TenderExtraction` 聚合 `StarRequirement` / `QualificationItem` / `ScoringItem`，
+另有 `format_requirements` / `required_documents` / `response_points` / `notes` 四个字符串数组。
+
+### 4.4 知识库 [knowledge.py](file:///workspace/backend/app/services/knowledge.py)
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [ingest_document()](file:///workspace/backend/app/services/knowledge.py#L59-L98) | L59 | 解析 → 切片 → 向量化 → 落库；失败写 `doc.error` |
+| [search()](file:///workspace/backend/app/services/knowledge.py#L175-L242) | L175 | 语义检索，返回带来源标题与页码的命中片段 |
+| [_build_index()](file:///workspace/backend/app/services/knowledge.py#L145-L172) | L145 | 进程内向量矩阵缓存，脏标记驱动惰性重建 |
+| [_to_bytes()](file:///workspace/backend/app/services/knowledge.py#L129-L135) | L129 | **写入时 L2 归一化**，检索时点积即余弦 |
+| [format_context()](file:///workspace/backend/app/services/knowledge.py#L245-L261) | L245 | 把命中拼成给模型的素材块（带来源标注） |
+| [_locate_pages()](file:///workspace/backend/app/services/knowledge.py#L110-L126) | L110 | 粗略反查切片来自第几页，用于溯源 |
+
+用「SQLite 存向量 + numpy 内存矩阵」替代向量数据库，换取零运维成本。
+适用上限约 5 万切片，超过应换 pgvector——只需替换 `search()` 内部实现。
+
+换 embedding 模型会导致维度变化，`search()` 在维度不匹配时**直接抛错**而不是返回错误结果。
+
+### 4.5 目录规划 [outline.py](file:///workspace/backend/app/services/outline.py)
+
+单一入口 [build_outline()](file:///workspace/backend/app/services/outline.py#L76-L140)。
+
+输出**扁平列表** `[{seq, level, title, intent, requirement_refs}]`，而不是嵌套树——
+模型输出嵌套 JSON 时漏括号、层级错乱是高频故障，扁平结构鲁棒得多。
+
+代码里对模型输出做了两层防御：
+1. `requirement_refs` 用 `valid_refs` 集合过滤，防止模型编造 id（[outline.py#L111-L126](file:///workspace/backend/app/services/outline.py#L111-L126)）
+2. `level` 强制收敛到 1 或 2，非法值兜底为 1
+
+### 4.6 章节生成 [generator.py](file:///workspace/backend/app/services/generator.py)
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [generate_section_content()](file:///workspace/backend/app/services/generator.py#L80-L128) | L80 | 检索素材 + 组装 prompt + 调用模型 |
+| [rewrite_section_content()](file:///workspace/backend/app/services/generator.py#L130-L152) | L130 | 按指令改写，保持事实不变 |
+| [_requirement_text()](file:///workspace/backend/app/services/generator.py#L161-L188) | L161 | 把 `S1,Q2,P3` 还原成可读的要求原文 |
+| [_SYSTEM_SECTION()](file:///workspace/backend/app/services/generator.py#L155-L159) | L155 | 二级小节用更精简的 system prompt，避免写成一整章 |
+| [progress_summary()](file:///workspace/backend/app/services/generator.py#L190-L199) | L190 | 已写章节清单（供后续衔接，当前未接入主流程） |
+
+**防幻觉是本模块的核心**，prompt 中明确列出禁止编造的事实类型（资质编号、有效期、合同金额、
+业绩数量等），缺失时输出 `【待补充：xxx】` 占位。这个约定在导出层有配套的统计与高亮：
+
+- [PLACEHOLDER_PATTERN](file:///workspace/backend/app/services/exporter.py#L34-L34) + [count_pending_placeholders()](file:///workspace/backend/app/services/exporter.py#L236-L238)
+
+### 4.7 合规校验 [compliance.py](file:///workspace/backend/app/services/compliance.py)
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [check_compliance()](file:///workspace/backend/app/services/compliance.py#L66-L138) | L66 | 按 `requirement_refs` 反查章节，批量判定三态，写回 `project.compliance_json` |
+| [_build_ref_map()](file:///workspace/backend/app/services/compliance.py#L149-L158) | L149 | 要求编号 → 章节列表 |
+| [_build_excerpts()](file:///workspace/backend/app/services/compliance.py#L160-L174) | L160 | 只摘取绑定章节的正文（每章 1500 字），避免全文塞爆上下文 |
+| [load_report()](file:///workspace/backend/app/services/compliance.py#L141-L147) | L141 | 读取最近一次校验结果 |
+
+三态判定：`covered` / `partial` / `missing`。模型未给出有效判断时**保守降级**：
+有绑定章节→`partial`，无绑定章节→`missing`，把不确定性交给人工复核。
+
+批次大小 `BATCH_SIZE = 8`，控制单次 token 消耗。
+
+### 4.8 Word 导出 [exporter.py](file:///workspace/backend/app/services/exporter.py)
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [export_bid_document()](file:///workspace/backend/app/services/exporter.py#L37-L70) | L37 | 主入口：封面 → 目录 → 正文 → 页脚 |
+| [_setup_styles()](file:///workspace/backend/app/services/exporter.py#L95-L108) | L95 | 正文宋体小四 1.5 倍行距，标题黑体 |
+| [_set_font()](file:///workspace/backend/app/services/exporter.py#L81-L93) | L81 | **通过 `w:rFonts` 的 `w:eastAsia` 设中文字体**（python-docx 默认设不了） |
+| [_add_toc()](file:///workspace/backend/app/services/exporter.py#L147-L172) | L147 | 插入 `TOC \o "1-2" \h \z \u` 域，用户打开后 F9 更新 |
+| [_add_body()](file:///workspace/backend/app/services/exporter.py#L182-L214) | L182 | 正文渲染，去重章节标题，`【待补充】` 加粗标出 |
+| [_add_page_number_footer()](file:///workspace/backend/app/services/exporter.py#L216-L233) | L216 | 页脚 `PAGE` 域 |
 
 ---
 
-## 6. 项目运行方式
+## 五、API 层
 
-### 6.1 前置条件
+路由层只做参数校验与编排，业务逻辑一律下沉到 `services/`。
 
-1. **AI Studio 账户**：访问 [https://aistudio.google.com](https://aistudio.google.com) 注册账户
-2. **API Key**：从 AI Studio 获取 API 密钥
-3. **Git**：安装 Git 用于版本控制
-4. **运行环境**：根据 AI Studio 生成的项目类型（通常为 Node.js/Python）配置对应环境
+| 文件 | 前缀 | 主要端点 |
+|------|------|----------|
+| [system.py](file:///workspace/backend/app/api/system.py) | `/api/system` | `GET /health?probe_model=` |
+| [knowledge.py](file:///workspace/backend/app/api/knowledge.py) | `/api/knowledge` | `POST /documents`、`GET /documents`、`POST /search`、`GET /stats` |
+| [tender.py](file:///workspace/backend/app/api/tender.py) | `/api/tenders` | `POST ""`、`GET /{id}`、`POST /{id}/reparse` |
+| [project.py](file:///workspace/backend/app/api/project.py) | `/api` | `/projects`、`/projects/{id}/outline`、`/sections/{id}/generate`、`/projects/{id}/export` 等 |
 
-### 6.2 快速开始
+几个值得注意的端点实现：
+
+- [upload_tender()](file:///workspace/backend/app/api/tender.py#L35-L62) — 上传后立即返回，解析走 `background.add_task(parse_tender_job, id)`
+- [build_outline()](file:///workspace/backend/app/api/project.py#L88-L128) — 重建目录前显式删除旧章节，避免残留串位
+- [generate_section()](file:///workspace/backend/app/api/project.py#L155-L198) — 同步执行，失败时把错误写进 `section.error` 再抛 502
+- [export_project()](file:///workspace/backend/app/api/project.py#L288-L308) — 返回 `FileResponse`
+
+---
+
+## 六、后台作业 [jobs.py](file:///workspace/backend/app/jobs.py)
+
+FastAPI 的 `BackgroundTasks` 在请求返回后同进程执行，**请求级会话已关闭**，
+所以每个作业必须自己 `SessionLocal()` 开会话。
+
+| 作业 | 行号 | 触发点 |
+|------|------|--------|
+| [parse_tender_job()](file:///workspace/backend/app/jobs.py#L21-L59) | L21 | 上传招标文件、重新解析 |
+| [ingest_knowledge_job()](file:///workspace/backend/app/jobs.py#L62-L68) | L62 | 上传知识库文档 |
+| [generate_all_job()](file:///workspace/backend/app/jobs.py#L71-L108) | L71 | 批量生成全部空章节 |
+| [compliance_job()](file:///workspace/backend/app/jobs.py#L111-L135) | L111 | 异步合规校验 |
+
+所有作业统一模式：`with SessionLocal() as db:` → 逐项 try/except → 单条失败不中断整批 →
+失败原因落 `error` 字段 → 前端轮询 `status`。
+
+---
+
+## 七、模块依赖关系
+
+```
+main.py
+ ├─ config.py ────────────── 全局单例 settings
+ ├─ db.py ────────────────── 引擎 / 会话 / Base
+ ├─ api/system.py  ───────── llm.health()
+ ├─ api/knowledge.py ─────── knowledge, jobs.ingest_knowledge_job
+ ├─ api/tender.py ────────── extractor, knowledge, jobs.parse_tender_job
+ └─ api/project.py ───────── extractor, outline, generator, compliance, exporter, jobs
+                                │
+                                ▼
+                        services/*  ── 仅 llm.py 向外发 HTTP
+```
+
+依赖规则：
+- `services/` **不得** import `api/`（单向依赖）
+- 只有 [llm.py](file:///workspace/backend/app/services/llm.py) 允许发起对外 HTTP 请求
+- `models.py` 不依赖任何 service，避免循环导入
+- `db.init_db()` 内部延迟 import `models`，规避导入环
+
+---
+
+## 八、前端 [frontend/](file:///workspace/frontend)
+
+原生 JS 单页，无构建步骤，由 FastAPI 以静态资源托管（[main.py#L54-L59](file:///workspace/backend/app/main.py#L54-L59)）。
+
+| 文件 | 职责 |
+|------|------|
+| [index.html](file:///workspace/frontend/index.html) | 三个视图：知识库 / 招标解析 / 标书生成 |
+| [app.js](file:///workspace/frontend/app.js) | 全部交互逻辑，无依赖 |
+| [style.css](file:///workspace/frontend/style.css) | 深色主题，CSS 变量集中在 `:root` |
+
+关键交互：
+- [api()](file:///workspace/frontend/app.js#L14-L26) — fetch 封装，统一抛 `detail` 错误信息
+- `loadKnowledge` / `loadTenders` / `loadProjects` — 加载后**若存在处理中项则自我轮询**
+- `pollProject()` — 批量生成期间每 3 秒刷新，且**只在编辑框为空时回填**，不打断用户输入
+- `renderCompliance()` — 渲染三态报告
+
+---
+
+## 九、运行方式
+
+### 快速启动
 
 ```bash
-# 1. 克隆项目
-git clone https://github.com/hrbzhq/aistudiotclude.git
-cd aistudiotclude
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
 
-# 2. 配置 API Key（在项目根目录创建 .env 文件）
-echo "GOOGLE_API_KEY=your_api_key_here" > .env
+cp backend/.env.example backend/.env
+# 编辑 LLM_BASE_URL / LLM_MODEL / LLM_EMBED_MODEL
 
-# 3. 按照 AI Studio 生成的 README 指引运行项目
-#    通常会包含以下命令之一：
-#    npm install && npm start        # Node.js 项目
-#    pip install -r requirements.txt  # Python 项目
+cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080
 ```
 
-### 6.3 开发工作流
+访问 `http://localhost:8080`，API 文档在 `/docs`。
 
-```
-┌────────────┐    ┌────────────┐    ┌────────────┐    ┌────────────┐
-│  AI Studio │───>│   Code     │───>│   Local    │───>│  Production│
-│  Prompt    │    │  Generate  │    │   Test     │    │  Deploy    │
-│  Design    │    │            │    │            │    │            │
-└────────────┘    └────────────┘    └────────────┘    └────────────┘
+### 无模型时的本地联调
+
+```bash
+python backend/scripts/mock_llm.py --port 9011     # 终端 A
+# .env 里 LLM_BASE_URL=http://127.0.0.1:9011/v1
+cd backend && ../.venv/bin/python -m uvicorn app.main:app --port 8080   # 终端 B
+python backend/scripts/smoke_test.py --base http://127.0.0.1:8080       # 终端 C
 ```
 
-1. **设计 Prompt**：在 AI Studio 平台上设计和调试 Prompt
-2. **生成代码**：AI Studio 将 Prompt 转化为可部署的代码
-3. **本地测试**：克隆代码到本地进行开发和测试
-4. **部署上线**：将应用部署到生产环境
+[mock_llm.py](file:///workspace/backend/scripts/mock_llm.py) 按 prompt 关键词返回结构化假数据，
+[smoke_test.py](file:///workspace/backend/scripts/smoke_test.py) 造一份招标文件与业绩资料，
+跑完 解析→目录→生成→校验→导出 全流程并落盘 .docx。
+
+### Docker
+
+```bash
+cp backend/.env.example backend/.env && vi backend/.env
+mkdir -p backend/data
+docker compose up -d --build
+```
 
 ---
 
-## 7. 配置说明
+## 十、配置项速查
 
-### 7.1 环境变量
+定义在 [config.py](file:///workspace/backend/app/config.py#L10-L56)，全部可用环境变量覆盖。
+完整说明见 [部署指南](file:///workspace/docs/DEPLOY.md#四第三步配置项说明)。
 
-| 变量名 | 必填 | 说明 |
-|--------|------|------|
-| `GOOGLE_API_KEY` | 是 | Google AI API 密钥 |
-| `MODEL_NAME` | 否 | 使用的模型名称（默认：`gemini-pro`） |
-| `MAX_TOKENS` | 否 | 最大 Token 数限制 |
-| `TEMPERATURE` | 否 | 模型温度参数（0.0 - 1.0） |
+| 分组 | 关键项 |
+|------|--------|
+| 模型 | `LLM_BASE_URL`、`LLM_MODEL`、`LLM_EMBED_MODEL`、`LLM_TIMEOUT`、`LLM_MAX_TOKENS`、`LLM_CONTEXT_CHARS` |
+| 检索 | `CHUNK_SIZE`、`CHUNK_OVERLAP`、`RETRIEVAL_TOP_K`、`RETRIEVAL_MIN_SCORE` |
+| 生成 | `SECTION_DEFAULT_WORDS` |
+| 服务 | `HOST`、`PORT`、`DATA_DIR` |
 
-### 7.2 配置文件
-
-AI Studio 项目通常支持以下配置文件格式：
-
-- `.env` — 环境变量
-- `config.yaml` / `config.json` — 应用配置
-- `prompts.yaml` — Prompt 模板配置
+**最容易配错的是 `LLM_CONTEXT_CHARS`**：它必须小于模型的上下文窗口。
+32K 模型对应约 24000 字符，配大了会直接报错。
 
 ---
 
-## 8. 开发指南
+## 十一、代码阅读建议路径
 
-### 8.1 代码规范
+按这个顺序读，能不跳步地理解整个系统：
 
-- 遵循 AI Studio 生成代码的默认风格
-- 使用 Git 进行版本控制，建议采用 Feature Branch Workflow
-- 编写清晰的 Prompt 模板和注释
-
-### 8.2 常见操作
-
-| 操作 | 描述 |
-|------|------|
-| **添加新 Prompt** | 在 `prompts/` 目录新增模板文件 |
-| **切换模型** | 修改配置中的 `MODEL_NAME` |
-| **调整参数** | 修改 `TEMPERATURE`、`MAX_TOKENS` 等环境变量 |
-
----
-
-## 9. 项目状态
-
-### 9.1 当前状态
-
-```
-[████████░░░░░░░░░░] 20% - 项目初始化
-```
-
-- ✅ 仓库创建
-- ✅ AI Studio 模板初始化
-- ⏳ 源码生成
-- ⏳ 功能开发
-- ⏳ 测试与部署
-
-### 9.2 变更日志
-
-| 版本 | 日期 | 变更内容 |
-|------|------|----------|
-| v0.1.0 | 2026-08-18 | 初始提交，创建 AI Studio 模板项目 |
-
----
-
-## 10. 参考链接
-
-| 链接 | 说明 |
-|------|------|
-| [AI Studio 官网](https://aistudio.google.com) | Google AI Studio 主入口 |
-| [AI Studio 应用构建](https://aistudio.google.com/apps) | 开始构建你的 AI 应用 |
-| [Gemini API 文档](https://ai.google.dev/docs) | Google AI API 官方文档 |
-| [项目仓库](https://github.com/hrbzhq/aistudiotclude) | GitHub 远程仓库 |
-
----
-
-*文档生成时间：2026-08-18*
-*本文档将随着项目代码的迭代而持续更新*
+1. [models.py](file:///workspace/backend/app/models.py) — 先看懂 5 张表和 `requirement_refs`
+2. [schemas.py](file:///workspace/backend/app/schemas.py) — 看懂 `TenderExtraction` 的结构
+3. [extractor.py](file:///workspace/backend/app/services/extractor.py) — 招标文件怎么变成结构化数据
+4. [outline.py](file:///workspace/backend/app/services/outline.py) — 要求怎么分配到章节
+5. [generator.py](file:///workspace/backend/app/services/generator.py) — 章节怎么生成（重点看 prompt）
+6. [compliance.py](file:///workspace/backend/app/services/compliance.py) — 怎么检查漏项
+7. [exporter.py](file:///workspace/backend/app/services/exporter.py) — 怎么落成 Word
+8. [jobs.py](file:///workspace/backend/app/jobs.py) + [api/project.py](file:///workspace/backend/app/api/project.py) — 怎么串成产品流程

@@ -1,0 +1,326 @@
+"""标书项目 API：目录规划、章节生成、改写、合规校验、Word 导出。"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..jobs import compliance_job, generate_all_job
+from ..models import BidProject, BidSection, Tender
+from ..schemas import (
+    ComplianceReport,
+    GenerateRequest,
+    ProjectCreate,
+    ProjectOut,
+    RewriteRequest,
+    SectionOut,
+    SectionUpdate,
+    TenderExtraction,
+)
+from ..services import compliance, exporter, extractor, generator, outline, llm
+
+router = APIRouter(prefix="/api", tags=["标书项目"])
+
+
+# --------------------------------------------------------------------------
+# 项目
+# --------------------------------------------------------------------------
+@router.post("/projects", response_model=ProjectOut, summary="基于招标文件创建标书项目")
+def create_project(payload: ProjectCreate, db: Session = Depends(get_db)) -> ProjectOut:
+    tender = db.get(Tender, payload.tender_id)
+    if tender is None:
+        raise HTTPException(404, "招标文件不存在")
+
+    extraction = extractor.from_json(tender.extracted_json)
+    project = BidProject(
+        tender_id=tender.id,
+        name=payload.name or extraction.project_name or tender.name,
+        status="draft",
+    )
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return _to_out(project)
+
+
+@router.get("/projects", summary="标书项目列表")
+def list_projects(db: Session = Depends(get_db)) -> list[dict]:
+    rows = db.execute(select(BidProject).order_by(BidProject.id.desc())).scalars().all()
+    return [
+        {
+            "id": p.id,
+            "name": p.name,
+            "tender_id": p.tender_id,
+            "status": p.status,
+            "section_count": len(p.sections),
+            "filled_count": sum(1 for s in p.sections if s.content.strip()),
+            "created_at": p.created_at,
+        }
+        for p in rows
+    ]
+
+
+@router.get("/projects/{project_id}", response_model=ProjectOut, summary="项目详情")
+def get_project(project_id: int, db: Session = Depends(get_db)) -> ProjectOut:
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    return _to_out(project)
+
+
+@router.delete("/projects/{project_id}", summary="删除项目")
+def delete_project(project_id: int, db: Session = Depends(get_db)) -> dict[str, str]:
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    db.delete(project)
+    db.commit()
+    return {"status": "deleted"}
+
+
+# --------------------------------------------------------------------------
+# 目录规划
+# --------------------------------------------------------------------------
+@router.post("/projects/{project_id}/outline", response_model=ProjectOut, summary="生成/重建目录")
+def build_outline(project_id: int, extra_note: str = "", db: Session = Depends(get_db)) -> ProjectOut:
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+
+    tender = db.get(Tender, project.tender_id)
+    if tender is None or tender.parse_status != "ready":
+        raise HTTPException(400, "招标文件尚未解析完成，请先等待或重新解析")
+
+    extraction = extractor.from_json(tender.extracted_json)
+    try:
+        sections = outline.build_outline(extraction, project.name, extra_note)
+    except llm.LLMError as exc:
+        raise HTTPException(502, f"目录生成失败: {exc}") from exc
+
+    # 重建目录会丢弃旧章节内容，这里显式清空，避免残留串位
+    for old in list(project.sections):
+        db.delete(old)
+    db.flush()
+
+    for item in sections:
+        db.add(
+            BidSection(
+                project_id=project.id,
+                seq=item["seq"],
+                level=item["level"],
+                title=item["title"],
+                intent=item["intent"],
+                requirement_refs=item["requirement_refs"],
+                status="empty",
+            )
+        )
+
+    project.status = "outlined"
+    db.commit()
+    db.refresh(project)
+    return _to_out(project)
+
+
+# --------------------------------------------------------------------------
+# 章节
+# --------------------------------------------------------------------------
+@router.patch("/sections/{section_id}", response_model=SectionOut, summary="编辑章节")
+def update_section(
+    section_id: int,
+    payload: SectionUpdate,
+    db: Session = Depends(get_db),
+) -> SectionOut:
+    section = db.get(BidSection, section_id)
+    if section is None:
+        raise HTTPException(404, "章节不存在")
+
+    if payload.title is not None:
+        section.title = payload.title
+    if payload.intent is not None:
+        section.intent = payload.intent
+    if payload.content is not None:
+        section.content = payload.content
+        section.word_count = len(payload.content)
+        section.status = "ready" if payload.content.strip() else "empty"
+
+    db.commit()
+    db.refresh(section)
+    return SectionOut.model_validate(section)
+
+
+@router.post("/sections/{section_id}/generate", response_model=SectionOut, summary="生成单章节")
+def generate_section(
+    section_id: int,
+    payload: GenerateRequest,
+    db: Session = Depends(get_db),
+) -> SectionOut:
+    section = db.get(BidSection, section_id)
+    if section is None:
+        raise HTTPException(404, "章节不存在")
+
+    project = db.get(BidProject, section.project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    tender = db.get(Tender, project.tender_id)
+    if tender is None:
+        raise HTTPException(404, "招标文件不存在")
+
+    extraction = extractor.from_json(tender.extracted_json)
+
+    section.status = "generating"
+    db.commit()
+
+    try:
+        content = generator.generate_section_content(
+            db,
+            section,
+            project,
+            tender,
+            extraction,
+            words=payload.words,
+            top_k=payload.top_k,
+            extra_instruction=payload.extra_instruction,
+        )
+    except llm.LLMError as exc:
+        section.status = "failed"
+        section.error = str(exc)[:1000]
+        db.commit()
+        raise HTTPException(502, f"生成失败: {exc}") from exc
+
+    section.content = content
+    section.word_count = len(content)
+    section.status = "ready"
+    section.error = ""
+    db.commit()
+    db.refresh(section)
+    return SectionOut.model_validate(section)
+
+
+@router.post("/sections/{section_id}/rewrite", response_model=SectionOut, summary="AI 改写章节")
+def rewrite_section(
+    section_id: int,
+    payload: RewriteRequest,
+    db: Session = Depends(get_db),
+) -> SectionOut:
+    section = db.get(BidSection, section_id)
+    if section is None:
+        raise HTTPException(404, "章节不存在")
+
+    project = db.get(BidProject, section.project_id)
+    tender = db.get(Tender, project.tender_id) if project else None
+    extraction = extractor.from_json(tender.extracted_json) if tender else TenderExtraction()
+
+    try:
+        content = generator.rewrite_section_content(section, payload.instruction, extraction)
+    except llm.LLMError as exc:
+        raise HTTPException(502, f"改写失败: {exc}") from exc
+
+    section.content = content
+    section.word_count = len(content)
+    section.status = "ready"
+    db.commit()
+    db.refresh(section)
+    return SectionOut.model_validate(section)
+
+
+@router.post("/projects/{project_id}/generate", summary="批量生成全部空章节（后台）")
+def generate_project(
+    project_id: int,
+    background: BackgroundTasks,
+    words: int | None = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    if not project.sections:
+        raise HTTPException(400, "请先生成目录")
+
+    pending = sum(1 for s in project.sections if not s.content.strip())
+    background.add_task(generate_all_job, project_id, words)
+    return {"status": "started", "pending_sections": pending}
+
+
+# --------------------------------------------------------------------------
+# 合规校验 / 导出
+# --------------------------------------------------------------------------
+@router.post("/projects/{project_id}/compliance", response_model=ComplianceReport, summary="运行合规校验")
+def run_compliance(project_id: int, db: Session = Depends(get_db)) -> ComplianceReport:
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+
+    tender = db.get(Tender, project.tender_id)
+    if tender is None:
+        raise HTTPException(404, "招标文件不存在")
+
+    extraction = extractor.from_json(tender.extracted_json)
+    try:
+        return compliance.check_compliance(db, project, extraction)
+    except llm.LLMError as exc:
+        raise HTTPException(502, f"合规校验失败: {exc}") from exc
+
+
+@router.get("/projects/{project_id}/compliance", response_model=ComplianceReport, summary="查看最近一次校验结果")
+def get_compliance(project_id: int, db: Session = Depends(get_db)) -> ComplianceReport:
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    return compliance.load_report(project)
+
+
+@router.post("/projects/{project_id}/compliance/async", summary="后台运行合规校验")
+def run_compliance_async(
+    project_id: int,
+    background: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    if db.get(BidProject, project_id) is None:
+        raise HTTPException(404, "项目不存在")
+    background.add_task(compliance_job, project_id)
+    return {"status": "started"}
+
+
+@router.post("/projects/{project_id}/export", summary="导出 Word 标书")
+def export_project(
+    project_id: int,
+    bidder_name: str = "",
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    if not project.sections:
+        raise HTTPException(400, "标书还没有章节")
+
+    tender = db.get(Tender, project.tender_id)
+    extraction = extractor.from_json(tender.extracted_json) if tender else TenderExtraction()
+
+    path = exporter.export_bid_document(project, extraction, bidder_name=bidder_name)
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=path.name,
+    )
+
+
+@router.get("/projects/{project_id}/pending-placeholders", summary="统计待补充占位")
+def pending_placeholders(project_id: int, db: Session = Depends(get_db)) -> dict:
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    return {"count": exporter.count_pending_placeholders(project)}
+
+
+def _to_out(project: BidProject) -> ProjectOut:
+    return ProjectOut(
+        id=project.id,
+        tender_id=project.tender_id,
+        name=project.name,
+        status=project.status,
+        created_at=project.created_at,
+        sections=[SectionOut.model_validate(s) for s in project.sections],
+    )
