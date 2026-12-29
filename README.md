@@ -226,6 +226,7 @@ Prompt 里写「禁止编造」只能降低概率，不能归零，所以系统�
 ## 文档
 
 - [产品宣传文档](docs/PROMOTION.md) —— 面向业务与决策者：解决什么问题、凭什么敢用
+- [项目说明手册](docs/MANUAL.md) —— **使用手册**：每个工作区怎么操作、交付前检查清单、常见问题
 - [架构设计](docs/ARCHITECTURE.md)
 - [私有化部署](docs/DEPLOY.md)
 - [真实文件验收测试方案](docs/ACCEPTANCE_TEST.md) —— **投产前必读**
