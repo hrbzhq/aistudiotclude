@@ -335,6 +335,30 @@ curl -X POST "http://localhost:8080/api/projects/1/export?bidder_name=测试公�
 >
 > 每一步的输出都截图或存档。**验收结论必须能追溯到原始记录**，否则下次复测无法判断是否真的变好了。
 
+### 6.1 没有 GPU 时先预演一遍
+
+正式验收前，可以用 [sim_llm.py](file:///workspace/backend/scripts/sim_llm.py) 模拟一个
+26B 级离线模型，把整套判定流程跑通（它真的读原文再抽取，只是能力被限制在一个典型小模型的水平）：
+
+```bash
+# 终端 A：模拟模型（OCR 用样本02 的文本层按页回放，模拟视觉转写）
+python backend/scripts/sim_llm.py --port 9013 --model gemma-4-26b-it \
+  --ocr-source acceptance/data/tender/样本02_电子版_跨页星号项.pdf
+
+# 终端 B：独立实例，避免污染正式库
+cd backend && DATA_DIR=data_sim LLM_BASE_URL=http://127.0.0.1:9013/v1 \
+  LLM_MODEL=gemma-4-26b-it LLM_EMBED_MODEL=bge-m3 ADMIN_INITIAL_PASSWORD='Sim@123456' \
+  ../.venv/bin/python -m uvicorn app.main:app --port 8098
+
+# 终端 C：按验收标准判定（不设 --mode pipeline）
+python acceptance/scripts/run_acceptance.py --mode acceptance \
+  --base http://127.0.0.1:8098 --username admin --password 'Sim@123456'
+```
+
+**它的价值**：证明判定链路真的会抓到「陷阱型漏检」和「编造事实」，并给出 V2 一票否决。
+**它的局限**：召回率是按预设短板算出来的仿真值，**不是 gemma 的真实表现**。
+真机部署后必须用真实模型重跑，结论以真机那一轮为准。
+
 ---
 
 ## 七、复测规则
