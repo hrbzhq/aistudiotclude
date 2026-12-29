@@ -64,8 +64,12 @@ def build_corpus(db: Session, project: BidProject) -> str:
     return "\n".join(parts)
 
 
-def scan(text: str, corpus: str) -> list[dict]:
-    """列出正文里找不到出处的事实。占位符内的内容不计。"""
+def scan(text: str, corpus: str, relations: bool = True) -> list[dict]:
+    """列出正文里找不到出处的事实。占位符内的内容不计。
+
+    `relations=True` 时追加关联校验（见 factgraph）：金额/编号本身真实，
+    但被安到了错误的主体上，同样算无出处。
+    """
     corpus_n = norm(corpus)
     cleaned = PLACEHOLDER_RE.sub("", text or "")
     findings: list[dict] = []
@@ -80,7 +84,19 @@ def scan(text: str, corpus: str) -> list[dict]:
             if key in seen:
                 continue
             seen.add(key)
-            findings.append({"type": label, "value": raw.strip()})
+            findings.append({"type": label, "value": raw.strip(), "reason": "unverified"})
+
+    if relations:
+        # 延迟导入：factgraph 依赖本模块的规则定义，直接互相 import 会成环
+        from . import factgraph
+
+        for item in factgraph.mismatches(text or "", corpus):
+            key = (item["type"], norm(item["value"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(item)
+
     return findings
 
 
@@ -89,11 +105,11 @@ def mask(text: str, findings: list[dict]) -> tuple[str, list[dict]]:
     if not findings:
         return text, []
 
-    targets = {(item["type"], norm(item["value"])) for item in findings}
+    detail = {(item["type"], norm(item["value"])): item for item in findings}
     spans: list[tuple[int, int, str, str]] = []
     for label, pattern in FACT_PATTERNS.items():
         for match in pattern.finditer(text or ""):
-            if (label, norm(match.group())) in targets:
+            if (label, norm(match.group())) in detail:
                 spans.append((match.start(), match.end(), label, match.group()))
 
     spans.sort(key=lambda item: item[0])
@@ -103,10 +119,15 @@ def mask(text: str, findings: list[dict]) -> tuple[str, list[dict]]:
     for start, end, label, raw in spans:
         if start < cursor:  # 与前一个替换区间重叠，跳过
             continue
+        item = detail.get((label, norm(raw)), {})
+        if item.get("reason") == "mismatch":
+            reason = f"与「{item.get('subject', '')}」在素材中无对应记录"
+        else:
+            reason = "素材中无出处"
         pieces.append(text[cursor:start])
-        pieces.append(f"【待补充：{label}（原写 {raw.strip()}，素材中无出处）】")
+        pieces.append(f"【待补充：{label}（原写 {raw.strip()}，{reason}）】")
         cursor = end
-        applied.append({"type": label, "value": raw.strip(), "masked": True})
+        applied.append({**item, "type": label, "value": raw.strip(), "masked": True})
     pieces.append(text[cursor:])
 
     return "".join(pieces), applied

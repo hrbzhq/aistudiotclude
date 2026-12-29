@@ -460,8 +460,13 @@ function renderSectionFacts(section) {
     return;
   }
   bar.hidden = false;
-  bar.innerHTML = `⚠ 本章有 <b>${facts.length}</b> 处事实在素材中找不到出处，已替换为「待补充」：
-    ${facts.map((f) => `${esc(f.type)}「${esc(f.value)}」`).join("、")}
+  bar.innerHTML = `⚠ 本章有 <b>${facts.length}</b> 处事实在素材中找不到依据，已替换为「待补充」：
+    ${facts.map((f) => {
+    const why = f.reason === "mismatch"
+      ? `（素材里没有「${esc(f.subject)}」与该${esc(f.type)}的对应记录）`
+      : "（素材中无出处）";
+    return `${esc(f.type)}「${esc(f.value)}」${why}`;
+  }).join("；")}
     <span class="fact-hint">请核对原件后手工改写，或先把证明材料补进知识库再重新生成。</span>`;
 }
 

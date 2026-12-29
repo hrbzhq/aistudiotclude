@@ -38,6 +38,8 @@
 │   └── services/        领域服务层
 │       ├── ocr/         扫描件识别（paddle / vlm 可插拔）
 │       ├── auth.py      密码哈希 / JWT 签发解析 / 角色常量
+│       ├── factcheck.py 事实核对：无出处的事实 → 遮罩成待补充
+│       ├── factgraph.py 关联校验：主体与事实的对应关系是否成立
 │       ├── exporter.py  正文渲染
 │       ├── template.py  导出模板：内置生成、上传校验、两阶段渲染
 │       └── history.py   章节版本历史与标书快照
@@ -331,8 +333,8 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 | [FACT_PATTERNS](file:///workspace/backend/app/services/factcheck.py#L51-L56) | L51 | 四类事实的正则。**验收脚本直接 import 这一份**，避免运行期与验收期两套口径 |
 | [norm()](file:///workspace/backend/app/services/factcheck.py#L59-L61) | L59 | 全角转半角、去标点空白、转小写 |
 | [build_corpus()](file:///workspace/backend/app/services/factcheck.py#L64-L72) | L64 | 事实边界 = 全部 `KnowledgeChunk.text` + `Tender.raw_text` |
-| [scan()](file:///workspace/backend/app/services/factcheck.py#L75-L95) | L75 | 列出无出处的事实；先剔除占位符内容，再把 token 与语料比对 |
-| [mask()](file:///workspace/backend/app/services/factcheck.py#L98-L127) | L98 | 按匹配区间替换成占位，保留原值便于人工核对 |
+| [scan()](file:///workspace/backend/app/services/factcheck.py#L75-L101) | L75 | 词级 + 关联级两重校验；`relations=False` 可只做词级 |
+| [mask()](file:///workspace/backend/app/services/factcheck.py#L103-L133) | L103 | 按匹配区间替换成占位；关联错误与词级缺失的提示语不同 |
 | [apply()](file:///workspace/backend/app/services/factcheck.py#L130-L155) | L130 | 单章入口：命中即遮罩并写 `fact_warnings`；关闭遮罩时只记录，交给导出闸门 | 
 | [apply_project()](file:///workspace/backend/app/services/factcheck.py#L158-L169) | L158 | 整本重跑（改配置后补跑历史数据） |
 | [unhandled()](file:///workspace/backend/app/services/factcheck.py#L182-L189) | L182 | 未处理的事实清单，导出闸门用 |
@@ -346,7 +348,23 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 **为什么要保留原值**：遮罩不是删除，是转人工。占位里写清「原写 486 万元，素材中无出处」，
 业务人员才能判断是「素材缺失」还是「模型写错」。
 
-### 4.14 导出闸门
+### 4.14 关联校验 [factgraph.py](file:///workspace/backend/app/services/factgraph.py)
+
+词级校验只能回答「这个数字有没有出现过」，回答不了「这个数字是不是这个主体的」。
+本模块把「主体 + 事实」当作一条边，抓张冠李戴。
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [orgs_in()](file:///workspace/backend/app/services/factgraph.py#L58-L70) | L58 | 句内机构名抽取，剥掉「本项目由」「投标人为」等引导词，过滤代词 |
+| [bindings()](file:///workspace/backend/app/services/factgraph.py#L73-L90) | L73 | 把事实绑定到主体：句内优先，句内没有则继承同段上文 |
+| [_build()](file:///workspace/backend/app/services/factgraph.py#L93-L116) | L93 | 从语料抽边，返回 `(主体集合, (主体,事实) 集合)`；`lru_cache` 按语料缓存 |
+| [mismatches()](file:///workspace/backend/app/services/factgraph.py#L119-L150) | L119 | 三条件判定：主体存在 ✓、事实存在 ✓、共现 ✗ → 关联错误 |
+
+判定所需的三个条件缺一不可，这是压误伤的关键：
+事实不存在属于词级问题（交给 `factcheck`），主体不存在视为新主体，都不在
+本模块判错配，避免把子公司、简称误伤成编造。
+
+### 4.15 导出闸门
 
 `api/project.py` 的 `export_project` 在 `FACT_BLOCK_EXPORT=true` 且
 `factcheck.unhandled(project)` 非空时返回 409，列出章节与数值；
