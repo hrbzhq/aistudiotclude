@@ -128,6 +128,7 @@ User（账号与角色，独立表，与业务数据无外键）
 | [_parse_docx()](file:///workspace/backend/app/services/parser.py#L282-L317) | L282 | 按**文档流顺序**遍历段落与表格，表格转 Markdown（不再堆到文末） |
 | [_table_to_markdown()](file:///workspace/backend/app/services/parser.py#L66-L86) | L66 | 二维单元格 → Markdown，PDF 与 DOCX 共用 |
 | [_fuse_pages()](file:///workspace/backend/app/services/parser.py#L99-L131) | L99 | **跨页/跨节合并**：上一段未以句末标点结束时拼回同一句 |
+| [_merge_split_tables()](file:///workspace/backend/app/services/parser.py#L120-L172) | L120 | **跨页表格接回**：被分页切开的表拼成一张，重复表头自动丢弃 |
 | [split_text()](file:///workspace/backend/app/services/parser.py#L329-L363) | L329 | 按段落边界切片，带 overlap 保语义连贯 |
 | [window_text()](file:///workspace/backend/app/services/parser.py#L365-L380) | L365 | 长招标文件分窗，尽量在换行处断开 |
 
@@ -372,7 +373,8 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
-| [parse_capital()](file:///workspace/backend/app/services/arith.py#L73-L112) | L73 | 中文大写金额 → 元（支持亿/万/仟/佰/拾/角/分） |
+| [parse_capital()](file:///workspace/backend/app/services/arith.py#L92-L131) | L92 | 中文大写金额 → 元（支持亿/万/仟/佰/拾/角/分） |
+| [restore_placeholders()](file:///workspace/backend/app/services/arith.py#L51-L66) | L51 | 从占位里还原「原写 …」，让遮罩后的算术校验依然有效 |
 | [tables()](file:///workspace/backend/app/services/arith.py#L115-L135) | L115 | 从 Markdown 文本切出表格，跳过 `---` 分隔行 |
 | [check_table_math()](file:///workspace/backend/app/services/arith.py#L153-L219) | L153 | 单价×数量、分项之和两条规则；单位不同则跳过以免误判 |
 | [check_capital()](file:///workspace/backend/app/services/arith.py#L222-L256) | L222 | 同句内大小写金额比对 |

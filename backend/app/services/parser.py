@@ -91,9 +91,83 @@ _NEW_BLOCK = re.compile(r"^(第[一二三四五六七八九十]+[章节]|附件|
 # 章节标题行（不带 # 前缀也能认出来）
 _HEADING_TEXT = re.compile(r"^第[一二三四五六七八九十]+[章节][^\n]{0,40}$")
 
+# 表头常见词，用于判断「被切开的第二段是不是重复了表头」
+_TABLE_HEADER_WORDS = (
+    "序号", "名称", "数量", "单价", "金额", "单位", "编号", "规格", "型号",
+    "参数", "要求", "条款", "标准", "分值", "项目", "备注", "内容", "说明", "类别", "等级",
+)
+
 
 def _is_heading_line(text: str) -> bool:
     return bool(_HEADING_TEXT.match(text.strip().lstrip("# ").strip()))
+
+
+def _is_table_line(line: str) -> bool:
+    stripped = line.strip()
+    return len(stripped) > 2 and stripped.startswith("|") and stripped.endswith("|")
+
+
+def _cells_of(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _is_separator_row(cells: list[str]) -> bool:
+    return bool(cells) and all(set(cell) <= set("-: ") for cell in cells)
+
+
+def _looks_like_header(cells: list[str]) -> bool:
+    hits = sum(1 for cell in cells if any(word in cell for word in _TABLE_HEADER_WORDS))
+    return hits >= max(2, len(cells) // 2)
+
+
+def _merge_split_tables(text: str) -> str:
+    """把跨页被切断的表格接回一张。
+
+    一页装不下的大表会被版面检测切成两张：前一张带表头，后一张直接是数据行。
+    不接回去，后半段的「★实质性」就失去了列语义，抽取时会整段丢掉。
+
+    只在三件事同时成立时才合并，避免把两张独立的表误并成一张：
+    1. 中间只隔空行（跨页产生），没有任何正文
+    2. 两段列数相同
+    3. 后一段要么是纯数据行，要么重复了表头（重复的表头与分隔行丢弃）
+    """
+    lines = text.split("\n")
+    blocks: list[tuple[int, int]] = []
+    index = 0
+    while index < len(lines):
+        if _is_table_line(lines[index]):
+            start = index
+            while index < len(lines) and _is_table_line(lines[index]):
+                index += 1
+            blocks.append((start, index - 1))
+        else:
+            index += 1
+
+    if len(blocks) < 2:
+        return text
+
+    drop: set[int] = set()
+
+    for idx in range(len(blocks) - 1):
+        start1, end1 = blocks[idx]
+        start2, end2 = blocks[idx + 1]
+        if any(lines[i].strip() for i in range(end1 + 1, start2)):
+            continue  # 表和表之间有正文，是两张表
+        if len(_cells_of(lines[start1])) != len(_cells_of(lines[start2])):
+            continue  # 列数不同，不是同一张表
+        if drop & set(range(start2, end2 + 1)):
+            continue  # 已被并进前一张
+
+        header_end = start2 - 1
+        if start2 + 1 <= end2 and _is_separator_row(_cells_of(lines[start2 + 1])):
+            if _looks_like_header(_cells_of(lines[start2])):
+                header_end = start2 + 1  # 重复表头 + 分隔行，丢弃
+        drop.update(range(start2, header_end + 1))
+        drop.update(range(end1 + 1, start2))  # 中间的空行也去掉，让表格连成一张
+
+    if not drop:
+        return text
+    return "\n".join(line for i, line in enumerate(lines) if i not in drop)
 
 
 def _fuse_pages(pages: list[str]) -> str:
@@ -259,7 +333,7 @@ def _parse_pdf(path: Path) -> ParsedDoc:
                 blank_pages.append(page_no)
                 pages.append("")
 
-    text = _fuse_pages(pages)
+    text = _merge_split_tables(_fuse_pages(pages))
     if not text.strip():
         raise ParseError(
             "PDF 未提取到任何文本。若为扫描件，请确认 OCR 提供方可用后重试。"
@@ -308,7 +382,7 @@ def _parse_docx(path: Path) -> ParsedDoc:
             if markdown:
                 blocks.append("\n" + markdown)
 
-    text = _fuse_pages(blocks)
+    text = _merge_split_tables(_fuse_pages(blocks))
     if not text:
         raise ParseError(
             "DOCX 未提取到文字。若正文全部是扫描图片，请先转成 PDF 再上传以启用 OCR。"

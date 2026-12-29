@@ -45,6 +45,23 @@ _CN_UNITS = {"拾": 10, "佰": 100, "仟": 1000}
 TOLERANCE_RATE = 0.01
 TOLERANCE_MIN = 1.0
 
+_PLACEHOLDER = re.compile(r"【待补充[^】]*】")
+_RAW_IN_PLACEHOLDER = re.compile(r"原写\s*([^，,）)]+)")
+
+
+def restore_placeholders(text: str) -> str:
+    """把占位里保留的原值放回去，**仅供算术校验**。
+
+    事实被遮罩后金额变成【待补充：金额（原写 486 万元，素材中无出处）】，
+    直接校验会失去输入。算术关系是数字之间的事，与「有没有出处」无关，
+    所以先还原再算——否则一旦遮罩，分红合计之类的错误就永远发现不了。
+    """
+    def _repl(match: re.Match[str]) -> str:
+        inner = _RAW_IN_PLACEHOLDER.search(match.group())
+        return inner.group(1).strip() if inner else ""
+
+    return _PLACEHOLDER.sub(_repl, text or "")
+
 
 def _to_number(text: str) -> float | None:
     cleaned = (text or "").replace(",", "").replace("，", "").strip()
@@ -267,4 +284,5 @@ def check_capital(text: str) -> list[dict]:
 
 def check(text: str) -> list[dict]:
     """跑全部算术校验。返回的条目**不遮罩**，只标记并拦截导出。"""
-    return check_table_math(text) + check_capital(text)
+    restored = restore_placeholders(text)
+    return check_table_math(restored) + check_capital(restored)
