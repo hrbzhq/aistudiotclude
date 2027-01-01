@@ -31,3 +31,6 @@ backend/.env
 .vscode/
 .DS_Store
 *.log
+
+# 发布包（构建产物，不入库）
+/*.zip
