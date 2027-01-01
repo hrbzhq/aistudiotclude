@@ -62,16 +62,20 @@ BUDGET_PATTERN = re.compile(
 IDENT_LABELS: dict[str, str] = {
     "项目名称": "name",
     "采购项目": "name",
+    "项目编号/包号": "code",
+    "项目编号（包号）": "code",
     "项目编号": "code",
     "采购编号": "code",
     "招标编号": "code",
     "采购人": "tenderer",
     "招标人": "tenderer",
     "采购单位": "tenderer",
-    "代理机构": "agency",
     "采购代理机构": "agency",
     "招标代理机构": "agency",
+    "代理机构": "agency",
 }
+# 长标签优先匹配，避免「项目编号/包号」被「项目编号」抢走
+_IDENT_LABELS_ORDERED = sorted(IDENT_LABELS.items(), key=lambda kv: -len(kv[0]))
 
 # 正文写法：「…就333（项目名称）（项目编号：444）项目进行竞争性磋商招标」
 _PROSE_NAME = re.compile(r"([\u4e00-\u9fa5A-Za-z0-9]{2,60})\s*（项目名称）")
@@ -92,17 +96,28 @@ def _scan_identifiers(text: str) -> dict[str, list[str]]:
     """
     buckets: dict[str, list[str]] = {"name": [], "code": [], "tenderer": [], "agency": []}
 
+    def add(target: str, value: str) -> None:
+        value = value.strip()
+        if value and value not in buckets[target]:
+            buckets[target].append(value)
+
     for line in text.split("\n"):
-        if line.count("|") < 2:
+        if "|" in line:
+            # 表格行：去掉单元格内的字间空格后按字段名精确匹配
+            cells = [re.sub(r"\s+", "", cell) for cell in line.split("|")]
+            for index, cell in enumerate(cells[:-1]):
+                target = IDENT_LABELS.get(cell)
+                if target is None:
+                    continue
+                add(target, next((c for c in cells[index + 1 :] if c), ""))
             continue
-        cells = [cell.strip() for cell in line.split("|")]
-        for index, cell in enumerate(cells[:-1]):
-            target = IDENT_LABELS.get(cell)
-            if target is None:
-                continue
-            value = next((c for c in cells[index + 1 :] if c), "")
-            if value and value not in buckets[target]:
-                buckets[target].append(value)
+
+        # 正文行：政府采购文件常写成「采  购  人：XXX」，先删字间空格再匹配「标签：值」
+        flat = re.sub(r"[ \t　]", "", line)
+        for label, target in _IDENT_LABELS_ORDERED:
+            match = re.search(re.escape(label) + r"[:：]\s*([^\s，。；|]{1,80})", flat)
+            if match:
+                add(target, match.group(1))
 
     for match in _PROSE_NAME.finditer(text):
         value = _LEAD_WORDS.sub("", match.group(1))
@@ -442,6 +457,8 @@ _CJK = re.compile(r"[\u4e00-\u9fa5]")
 
 def _clean_identifier(value: str, max_len: int, *, allow_cjk: bool = True) -> str:
     text = re.sub(r"\s+", "", (value or "").strip("　 |（）()【】[]：:，,、;；"))
+    # PDF 抽取常把下一行的小标题粘到值尾，如「…有限公司目录」
+    text = re.sub(r"(?:目录|招标公告|招标文件|投标邀请|正文)+$", "", text)
     if not text or "|" in text or len(text) > max_len:
         return ""
     if _IDENT_REJECT.search(text):

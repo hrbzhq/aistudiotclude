@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     ocr_lang: str = "ch"
     # 整份文档 OCR 页数上限，超出直接报错，避免静默丢弃页面
     ocr_max_pages: int = 300
+    # 无 OCR 时允许跳过的扫描页占比上限；超过则整份报错，避免只解析出零星几页还当成完整文件
+    ocr_max_scanned_ratio: float = 0.3
     # 视觉模型名，留空则复用 LLM_MODEL
     ocr_vlm_model: str = ""
     ocr_vlm_timeout: int = 300

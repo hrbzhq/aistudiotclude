@@ -299,13 +299,22 @@ def _parse_pdf(path: Path) -> ParsedDoc:
         ]
 
         if scanned and provider is None:
-            raise ParseError(
-                f"检测到 {len(scanned)} 页扫描件（第 {_join_pages(scanned[:20])} 页），"
-                "但 OCR 未启用。请安装 PaddleOCR（pip install -r backend/requirements-ocr.txt）"
-                "或部署视觉模型后设置 OCR_PROVIDER=paddle|vlm。"
+            ratio = len(scanned) / max(total, 1)
+            if ratio > settings.ocr_max_scanned_ratio:
+                raise ParseError(
+                    f"检测到 {len(scanned)}/{total} 页为扫描件（占 {ratio:.0%}），"
+                    f"超过无 OCR 时允许降级解析的比例 OCR_MAX_SCANNED_RATIO="
+                    f"{settings.ocr_max_scanned_ratio:.0%}。请安装 PaddleOCR"
+                    "（pip install -r backend/requirements-ocr.txt）或部署视觉模型后"
+                    "设置 OCR_PROVIDER=paddle|vlm。"
+                )
+            # 少量扫描页（盖章页、签字页、图纸）不该拖垮整份文件：跳过并明确记录缺页
+            logger.warning(
+                "第 %s 页为扫描页且 OCR 未启用，已跳过；请人工核对这些页面的内容",
+                _join_pages(scanned),
             )
 
-        if len(scanned) > settings.ocr_max_pages:
+        if provider is not None and len(scanned) > settings.ocr_max_pages:
             raise ParseError(
                 f"需要 OCR 的页面有 {len(scanned)} 页，超过上限 OCR_MAX_PAGES={settings.ocr_max_pages}。"
                 "请分批上传，或调高该配置后重试。"
@@ -316,6 +325,11 @@ def _parse_pdf(path: Path) -> ParsedDoc:
 
             if len(text.strip()) >= settings.ocr_min_chars_per_page:
                 pages.append(_pdf_page_text(page))
+                continue
+
+            if provider is None:
+                blank_pages.append(page_no)
+                pages.append("")
                 continue
 
             # 文本层为空或极少，判定为扫描页
