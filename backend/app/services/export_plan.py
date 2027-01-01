@@ -36,27 +36,63 @@ class SectionRule:
 
 
 FEATURES: tuple[TenderFeature, ...] = (
-    TenderFeature("bond", "投标保证金", ("保证金",)),
-    TenderFeature("performance", "类似项目业绩", ("业绩", "类似项目", "同类项目", "成功案例")),
-    TenderFeature("after_sales", "售后服务", ("售后", "质保", "保修", "运维服务")),
+    TenderFeature("bond", "投标保证金", ("保证金", "投标担保", "保函", "履约担保")),
+    TenderFeature(
+        "performance",
+        "类似项目业绩",
+        ("业绩", "类似项目", "同类项目", "成功案例", "项目经验", "案例"),
+    ),
+    TenderFeature(
+        "after_sales",
+        "售后服务",
+        ("售后", "质保", "保修", "运维", "维保", "运行维护", "服务保障", "服务承诺"),
+    ),
     TenderFeature("training", "培训", ("培训",)),
-    TenderFeature("demo", "样品/演示", ("样品", "演示", "述标")),
+    TenderFeature("demo", "样品/演示", ("样品", "样机", "演示", "述标", "答辩")),
     TenderFeature("scoring", "评分办法", ("评分", "评审标准", "评标办法", "综合评分")),
 )
 
+# 章节标题里指向同一主题的常见写法。
+# 匹配口径要比 FEATURES 收得更紧：FEATURES 放宽只会多保留（安全），
+# RULES 放宽会把该留的章节判成可省（危险）。
 RULES: tuple[SectionRule, ...] = (
-    SectionRule(re.compile(r"保证金|投标担保"), "bond", "招标文件未要求投标保证金"),
-    SectionRule(re.compile(r"业绩|成功案例|类似项目"), "performance", "招标文件未要求类似项目业绩"),
-    SectionRule(re.compile(r"售后|质保|保修|运维"), "after_sales", "招标文件未提出售后服务或质保要求"),
+    SectionRule(
+        re.compile(r"保证金|投标担保|履约保函|履约担保|银行保函|担保函"),
+        "bond",
+        "招标文件未要求投标保证金或履约担保",
+    ),
+    SectionRule(
+        re.compile(r"业绩|成功案例|类似项目|同类项目|项目经验|案例"),
+        "performance",
+        "招标文件未要求类似项目业绩",
+    ),
+    SectionRule(
+        re.compile(
+            r"售后|质保|保修|运维|维保|运行维护"
+            r"|服务保障|服务承诺|服务体系|技术支持与服务"
+        ),
+        "after_sales",
+        "招标文件未提出售后服务或质保要求",
+    ),
     SectionRule(re.compile(r"培训"), "training", "招标文件未要求培训"),
-    SectionRule(re.compile(r"样品|演示|述标"), "demo", "招标文件未要求样品或现场演示"),
-    SectionRule(re.compile(r"评分响应|评审响应"), "scoring", "招标文件无评分办法"),
+    SectionRule(
+        re.compile(r"样品|样机|演示|述标|答辩|讲解"),
+        "demo",
+        "招标文件未要求样品、演示或答辩",
+    ),
+    SectionRule(
+        re.compile(r"评分响应|评审响应|评分点|得分点"),
+        "scoring",
+        "招标文件无评分办法",
+    ),
 )
 
-# 任何招标都跑不掉的章节，永不自动隐藏
+# 任何招标都跑不掉的章节，永不自动隐藏。
+# 这里的词要写全称，不能用「承诺」「声明」这种裸词——
+# 否则「服务保障承诺」「业绩声明」会被当成必备章，对应的省略规则永远不生效。
 MANDATORY = re.compile(
-    r"投标函|法定代表人|授权|承诺|声明|资格|资质|营业执照|报价|技术方案|实施方案"
-    r"|项目理解|需求理解|目录|封面|商务响应"
+    r"投标函|法定代表人|授权委托|授权书|承诺函|承诺书|声明函|声明书"
+    r"|资格|资质|营业执照|报价|技术方案|实施方案|项目理解|需求理解|目录|封面|商务响应"
 )
 
 
@@ -136,18 +172,25 @@ def _judge(
     if MANDATORY.search(title):
         return True, "必备章节"
 
-    rule = next((r for r in RULES if r.pattern.search(title)), None)
-    if rule is None:
+    rules = [r for r in RULES if r.pattern.search(title)]
+    if not rules:
         return True, "未匹配到可省略规则"
 
     refs = (getattr(section, "requirement_refs", "") or "").strip()
     if refs:
         return True, f"已绑定要求 {refs}"
 
-    if counts.get(rule.feature, 0) > 0:
-        return True, f"招标文件提到{labels[rule.feature]}（{counts[rule.feature]} 次）"
+    # 合并标题（如「售后服务及培训方案」）必须所有主题都不涉及才可省，
+    # 只缺一个主题就整章删掉，等于把招标要的培训内容一起丢了
+    hits = [r for r in rules if counts.get(r.feature, 0) > 0]
+    if hits:
+        detail = "、".join(f"{labels[r.feature]} {counts[r.feature]} 次" for r in hits)
+        return True, f"招标文件提到{detail}"
 
-    return False, rule.reason
+    if len(rules) == 1:
+        return False, rules[0].reason
+    themes = "、".join(labels[r.feature] for r in rules)
+    return False, f"招标文件未涉及本章主题（{themes}）"
 
 
 def _all_included(sections: list, *, enabled: bool, reason: str) -> dict:

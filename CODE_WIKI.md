@@ -271,11 +271,12 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
-| [FEATURES](file:///workspace/backend/app/services/export_plan.py#L35-L43) | L35 | 招标特征词表：保证金、业绩、售后、培训、样品演示、评分办法 |
-| [RULES](file:///workspace/backend/app/services/export_plan.py#L45-L52) | L45 | 章节标题正则 → 依赖哪个特征 → 省略时给人工看的理由 |
-| [build_plan()](file:///workspace/backend/app/services/export_plan.py#L68-L112) | L68 | 生成导出计划：逐章给 `included` 与 `reason` |
-| [_judge()](file:///workspace/backend/app/services/export_plan.py#L130-L151) | L130 | 单章判定：必备章 → 命中规则 → 已绑定要求 → 主题词频 |
-| [_keep_parents_of_included()](file:///workspace/backend/app/services/export_plan.py#L115-L127) | L115 | 父章被省但子章要输出时保留父章，避免孤儿小节 |
+| [FEATURES](file:///workspace/backend/app/services/export_plan.py#L38-L52) | L38 | 招标特征词表：保证金、业绩、售后、培训、样品演示、评分办法 |
+| [RULES](file:///workspace/backend/app/services/export_plan.py#L58-L90) | L58 | 章节标题正则 → 依赖哪个特征 → 省略时给人工看的理由 |
+| [MANDATORY](file:///workspace/backend/app/services/export_plan.py#L91-L97) | L91 | 必备章白名单，按全称匹配（`承诺函` 而非裸词 `承诺`） |
+| [build_plan()](file:///workspace/backend/app/services/export_plan.py#L104-L148) | L104 | 生成导出计划：逐章给 `included` 与 `reason` |
+| [_judge()](file:///workspace/backend/app/services/export_plan.py#L166-L192) | L166 | 单章判定：必备章 → 命中规则 → 已绑定要求 → 主题词频 |
+| [_keep_parents_of_included()](file:///workspace/backend/app/services/export_plan.py#L151-L163) | L151 | 父章被省但子章要输出时保留父章，避免孤儿小节 |
 
 三道护栏，缺一条就可能把该有的章节删掉：
 
@@ -283,6 +284,15 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 2. 章节已绑定星号项/评分点（`requirement_refs` 非空）一律保留；
 3. 必备章节（投标函、资格、报价、技术方案…）由 `MANDATORY` 白名单兜住，永不隐藏。
    招标正文不足 `MIN_TEXT_CHARS`（3000 字）时整体放弃判定，全部输出。
+
+两个容易踩的细节：
+
+- **词表放宽的方向是不对称的**。`FEATURES` 放宽只会让「招标提到该主题」更容易成立，
+  结果是多保留章节（安全）；`RULES` 放宽会把该留的章节判成可省（危险）。
+  所以 FEATURES 收同义词，RULES 只收标题里真正指向该主题的写法。
+- **合并标题取「缺一不可」**。「售后服务及培训方案」同时命中两条规则，
+  只有售后和培训在招标里都没出现才省略。只缺一个就整章删掉，
+  等于把招标要的培训内容一起丢了。
 
 被省掉的章节仍留在项目里，只是不进本次导出件；`auto_filter=false` 可一键关闭。
 
