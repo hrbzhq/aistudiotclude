@@ -32,13 +32,14 @@
   .kpi{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
   .kpi .v{font-size:24px;font-weight:700;color:var(--brand);line-height:1.2}
   .kpi .l{font-size:12.5px;color:var(--ink-2);margin-top:4px}
-  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}
-  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px}
+  th,td{border:1px solid var(--line);padding:9px 10px;text-align:left;vertical-align:top}
   th{background:#f1f5fa;font-weight:600;color:var(--brand)}
   tbody tr:nth-child(even){background:#fcfdff}
   .badge{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;white-space:nowrap;font-weight:600}
   .b-ok{background:#e7f6ec;color:var(--ok)}
   .b-mid{background:#fdf1e3;color:var(--warn)}
+  .b-bad{background:#fdecec;color:var(--bad)}
   .b-new{background:#e8f0fe;color:var(--accent)}
   .cards{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:16px 0}
   .card{border:1px solid var(--line);border-radius:8px;padding:14px 16px;background:#fff}
@@ -48,7 +49,6 @@
   li{margin:6px 0}
   .ev{color:var(--ink-2);font-size:13px}
   .ev::before{content:"证据 · ";color:var(--accent);font-weight:600;font-size:12px}
-  .two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
   .box{border:1px solid var(--line);border-radius:8px;padding:4px 18px 12px;margin:12px 0}
   .box.good{border-top:3px solid var(--ok)}
   .box.bad{border-top:3px solid var(--bad)}
@@ -56,13 +56,16 @@
   .pri{font-weight:700;font-size:12.5px;padding:1px 7px;border-radius:4px;color:#fff}
   .p0{background:#b91c1c}.p1{background:#b45309}.p2{background:#2f6feb}.p3{background:#6b7280}
   .note{font-size:13px;color:var(--ink-2);background:#fafbfd;border:1px dashed var(--line);border-radius:6px;padding:10px 14px;margin:14px 0}
+  .flow{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:16px 0;font-size:12.5px;text-align:center}
+  .flow div{background:#f1f5fa;border:1px solid var(--line);border-radius:6px;padding:9px 4px;color:var(--brand)}
+  .flow div b{display:block;font-size:13px;margin-bottom:2px}
   .foot{margin-top:48px;padding-top:16px;border-top:1px solid var(--line);font-size:12.5px;color:#8b95a5}
   code{background:#f1f3f6;border-radius:3px;padding:1px 5px;font-size:13px;
     font-family:"JetBrains Mono",Consolas,Monaco,monospace}
-  .svgwrap{background:#fbfcfe;border:1px solid var(--line);border-radius:8px;padding:10px;margin:16px 0}
   @media (max-width:820px){
     .kpis{grid-template-columns:repeat(2,1fr)}
-    .cards,.two{grid-template-columns:1fr}
+    .cards{grid-template-columns:1fr}
+    .flow{grid-template-columns:repeat(2,1fr)}
     .page{padding:0 18px 48px}
     header.hero{margin:0 -18px;padding:32px 22px 26px}
   }
@@ -81,260 +84,173 @@
 
 <header class="hero">
   <h1>私有化 AI 标书生成系统</h1>
-  <div class="sub">项目汇报 · 功能 / 技术栈 / 优缺点 / 可优化性</div>
-  <div class="meta">汇报日期 2027-01-01　　版本：已交付演示包，进入真机验证阶段</div>
+  <div class="sub">项目评估汇报 · 功能 / 技术栈 / 优缺点 / 可优化性</div>
+  <div class="meta">汇报日期 2027-01-01　　版本：已交付安装包，链路可复跑，真机基线待建</div>
 </header>
 
 <p class="lead">
-一句话结论：<strong>链路已全部打通，能用；抽取的三个 P0 已修掉，剩下"真实模型效果"一项尚未闭环。</strong>
-系统在真实招标文件上跑通了「解析 → 抽取 → 建项目 → 生成 → 校验 → 导出」全流程，
-并用北京市政府采购公开文件（106 页）做了端到端验证：评分项 0 → 24 条、星号项 50 → 25 条、
-封面四个字段全部正确、导出 40 KB 结构完整。
-当前唯一的结构性风险是<strong>全部效果数据仍来自仿真模型</strong>，真机基线未建立。
+一句话结论：<strong>功能链路已完整打通，且能用三份真实招标文件复跑出可交付的 Word；本轮把四处会造成"看起来对、其实错"的硬伤修掉了。
+但所有效果数据仍来自仿真模型，真机基线没建立——这是唯一的结构性风险，也是下一步的第一优先。</strong>
 </p>
 
 <div class="kpis">
-  <div class="kpi"><div class="v">45</div><div class="l">HTTP 接口</div></div>
-  <div class="kpi"><div class="v">6,249</div><div class="l">后端代码行（Python）</div></div>
+  <div class="kpi"><div class="v">48</div><div class="l">HTTP 接口</div></div>
+  <div class="kpi"><div class="v">7,094</div><div class="l">后端 Python 行</div></div>
   <div class="kpi"><div class="v">9</div><div class="l">数据表 · 单 SQLite 文件</div></div>
   <div class="kpi"><div class="v">0</div><div class="l">外部中间件依赖</div></div>
 </div>
 
 <h2><span class="no">01</span>系统定位</h2>
 <p>
-面向企业投标场景的<strong>纯私有化</strong>标书生成系统。输入一份招标文件，输出一份可交付的投标书 Word 文档。
-全程数据不出内网，模型接的是单位自己部署的 OpenAI 兼容服务（vLLM / Ollama / Xinference 均可），
-系统本身不含任何模型权重、不调用任何外部 SaaS。
+输入一份招标文件，输出一份可交付的投标书 Word。面向企业投标场景的<strong>纯私有化</strong>部署：
+模型接单位自己部署的 OpenAI 兼容服务（vLLM / Ollama / Xinference 均可），系统本身不含权重、不调用任何外部 SaaS。
 </p>
 <p>
-它解决的不是"写作文"，而是投标里最耗人、最容易出错的三件事：
-<strong>把废标条款找全</strong>、<strong>让每一章都对应到招标要求</strong>、<strong>不让模型编造事实</strong>。
+它解决的不是"写作文"，而是投标里最耗人、最容易出事的四件事：
+<strong>把废标条款找全</strong>、<strong>让每章都对应到招标要求</strong>、<strong>不让模型编造事实</strong>、<strong>交付件能直接装订</strong>。
 </p>
 
 <h2><span class="no">02</span>功能地图</h2>
-<p>共 14 个功能模块，按成熟度标注：<span class="badge b-ok">稳定</span> 已多轮验证　<span class="badge b-mid">可用</span> 有已知缺口　<span class="badge b-new">新增</span> 刚落地待观察</p>
+<p>14 个功能模块，按成熟度标注：<span class="badge b-ok">稳定</span> 多轮验证　<span class="badge b-mid">可用</span> 有已知缺口　<span class="badge b-new">新增</span> 刚落地</p>
 
 <div class="cards">
-  <div class="card"><h4>招标文件解析 <span class="badge b-ok">稳定</span></h4><p>PDF / DOCX / TXT。表格还原成 Markdown、跨页断句合并、跨页表格接回、扫描页 OCR（PaddleOCR 或内网视觉模型，可插拔）。</p></div>
-  <div class="card"><h4>结构化需求抽取 <span class="badge b-mid">可用</span></h4><p>抽出星号项、资格条件、评分项、格式要求、材料清单、响应点、风险提示七类，另有项目名称、编号、采购人、预算、截止时间、保证金六个标量。</p></div>
-  <div class="card"><h4>企业知识库 RAG <span class="badge b-ok">稳定</span></h4><p>历史标书、资质、业绩切片入库，向量检索带来源标题与页码，生成时注入 prompt。</p></div>
-  <div class="card"><h4>目录规划 <span class="badge b-ok">稳定</span></h4><p>按招标要求生成章节树，每条要求编号绑定到具体章节，作为全系统的连接键。</p></div>
-  <div class="card"><h4>章节生成 <span class="badge b-mid">可用</span></h4><p>逐章生成，prompt 内注入要求原文与检索素材，16,000 字级上下文分窗。</p></div>
-  <div class="card"><h4>AI 改写与版本历史 <span class="badge b-ok">稳定</span></h4><p>指令式改写；每次内容变更自动存版本，可回滚；重建目录前自动存整本快照。</p></div>
-  <div class="card"><h4>合规校验 <span class="badge b-mid">可用</span></h4><p>逐条要求反查哪些章节在响应，输出已响应 / 部分 / 缺失三档。</p></div>
-  <div class="card"><h4>事实核对（三层） <span class="badge b-ok">稳定</span></h4><p>词级（金额/日期/证书号/百分比）、关联级（主体与事实对应）、算术级（单价×数量、分项合计、大小写）。无出处的事实自动遮罩为【待补充】；素材是事后补录的，所以另有「还原重判」——补录后一键把占位还原成原值重跑，有出处的放行、仍无出处的再遮回去。</p></div>
-  <div class="card"><h4>导出闸门 <span class="badge b-ok">稳定</span></h4><p>存在未处理的事实问题时导出返回 409，必须显式放行，防止带病交付。</p></div>
-  <div class="card"><h4>企业模板导出 <span class="badge b-ok">稳定</span></h4><p>上传自有 docx 模板，扫描 <code>{{变量}}</code>，未定义变量提示；两阶段渲染，支持真实数据预览。</p></div>
-  <div class="card"><h4>按招标筛选章节 <span class="badge b-new">新增</span></h4><p>导出前按招标全文词频判断该章节是否有必要，自动省略（如未要求保证金则省掉保证金章），必备章节与已绑定要求的章节永不隐藏。</p></div>
-  <div class="card"><h4>认证与权限 <span class="badge b-ok">稳定</span></h4><p>账号密码 + 自实现 HS256 JWT，三角色（管理员 / 投标专员 / 只读），停用即时生效，首登强制改密。</p></div>
-  <div class="card"><h4>后台作业 <span class="badge b-ok">稳定</span></h4><p>解析、入库、批量生成走独立数据库会话，互不阻塞。</p></div>
-  <div class="card"><h4>验收与冒烟测试 <span class="badge b-ok">稳定</span></h4><p>12 步端到端冒烟脚本、带标注的验收数据集、可复跑的验收报告。</p></div>
+  <div class="card"><h4>招标文件解析 <span class="badge b-ok">稳定</span></h4><p>PDF / DOCX / TXT。表格还原成 Markdown、跨页断句合并、跨页表格接回、扫描页 OCR（PaddleOCR 或内网视觉模型，可插拔，未装则明确告警）。</p></div>
+  <div class="card"><h4>结构化需求抽取 <span class="badge b-mid">可用</span></h4><p>星号项、资格条件、评分项、格式要求、材料清单、响应点、风险提示七类，外加项目名称/编号/采购人/预算/截止时间/保证金六个标量。</p></div>
+  <div class="card"><h4>企业知识库 RAG <span class="badge b-ok">稳定</span></h4><p>历史标书、资质、业绩切片入库，向量检索带来源标题与页码，生成时只注入检索命中的片段。</p></div>
+  <div class="card"><h4>目录规划 <span class="badge b-ok">稳定</span></h4><p>按招标要求编号生成章节树，每条要求绑定到具体章节；重建目录时按标题复用已写正文与历史版本。</p></div>
+  <div class="card"><h4>章节生成 / 改写 <span class="badge b-ok">稳定</span></h4><p>单章、批量、按指令改写三条路径；生成前注入关联要求原文，生成结果立即过事实核对。</p></div>
+  <div class="card"><h4>事实核对（三层） <span class="badge b-ok">稳定</span></h4><p>词级（金额/日期/证书号/百分比）、关联级（主体与事实对应）、算术级（单价×数量、分项合计、大小写）。无出处的事实遮罩为【待补充】，素材补录后可<strong>还原重判</strong>解锁。</p></div>
+  <div class="card"><h4>合规校验 <span class="badge b-ok">稳定</span></h4><p>逐条判定星号项 covered / partial / missing，并反查响应章节。抽不到星号项时返回<strong>结论不可用</strong>，不再给全零的"合格"报告。</p></div>
+  <div class="card"><h4>Word 导出 <span class="badge b-ok">稳定</span></h4><p>企业模板注入正文、封面字段、目录域、页码。Markdown 表格转真表格：按内容分配列宽，<strong>7 列以上自动进横向页</strong>。</p></div>
+  <div class="card"><h4>导出门禁 <span class="badge b-ok">稳定</span></h4><p>有未处理问题或未填占位时返回 409 并列出清单，必须补全或显式 <code>force</code> 才能出件。</p></div>
+  <div class="card"><h4>版本历史 <span class="badge b-ok">稳定</span></h4><p>章节级快照与回滚，重建目录、生成、改写、手工保存都留版本，可按章回退。</p></div>
+  <div class="card"><h4>导出计划 <span class="badge b-ok">稳定</span></h4><p>按招标全文词频决定本次输出哪些章节（无业绩要求就省掉业绩章），导出前可预览被省章节及原因。</p></div>
+  <div class="card"><h4>输入完整性检查 <span class="badge b-ok">稳定</span></h4><p>缺评分办法 / 投标文件格式 / 资格要求 / 采购需求时明确告警，区分"文档没有"与"有但没抽到"。</p></div>
+  <div class="card"><h4>账号与权限 <span class="badge b-ok">稳定</span></h4><p>JWT 登录、管理员/普通用户、改密与登出；<code>AUTH_ENABLED=false</code> 可关闭用于内网调试。</p></div>
+  <div class="card"><h4>多标段 / 多包 <span class="badge b-bad">未支持</span></h4><p>真实项目常拆 6 个包、每包独立限价，当前预算为单值、目录不按包拆分。</p></div>
 </div>
 
-<h2><span class="no">03</span>技术栈</h2>
+<h2><span class="no">03</span>技术栈与形态</h2>
+<table>
+  <thead><tr><th style="width:18%">层</th><th style="width:34%">选型</th><th>为什么这么选</th></tr></thead>
+  <tbody>
+    <tr><td>后端</td><td>Python 3.14 + FastAPI + SQLAlchemy 2</td><td>类型标注与 Pydantic 校验一体，接口 48 个也不需要额外脚手架；同步 SQLite 够用，换 PostgreSQL 只改连接串</td></tr>
+    <tr><td>前端</td><td>原生 JS + HTML/CSS（1,859 行，无框架、无构建）</td><td>私有化环境经常没有 npm 源；单页应用直接由 FastAPI 托管，升级只替换文件</td></tr>
+    <tr><td>存储</td><td>单 SQLite 文件 + 本地目录</td><td>备份是拷目录、迁移是拷目录；<code>create_all</code> 之外还有轻量补列，老库升级不会因缺列直接崩</td></tr>
+    <tr><td>模型</td><td>OpenAI 兼容 HTTP（chat + embeddings）</td><td>只认两个地址/模型名，vLLM、Ollama、Xinference、内网网关都能接；系统不含权重</td></tr>
+    <tr><td>文档</td><td>python-docx + docxtpl</td><td>模板作者只在需要放正文的地方写一个 <code>{{ content }}</code>，换模板不改代码</td></tr>
+    <tr><td>表单/OCR</td><td>PyMuPDF 版面分析；OCR 可插拔</td><td>表格还原、跨页拼接靠版面位置判断，不依赖 OCR 也能处理电子版</td></tr>
+  </tbody>
+</table>
 
-<div class="svgwrap">
-<svg viewBox="0 0 960 320" width="100%" height="auto" role="img" aria-label="系统分层架构">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#1f3a5f"/><stop offset="1" stop-color="#35618f"/>
-    </linearGradient>
-  </defs>
-  <rect x="0" y="0" width="960" height="52" fill="url(#g)" rx="6"/>
-  <text x="24" y="33" fill="#fff" font-size="16" font-family="sans-serif">前端层　原生 JS 单页 · 无构建步骤 · 无需 Node 环境</text>
-  <text x="700" y="33" fill="#cddcf0" font-size="12" font-family="sans-serif">index.html + app.js</text>
-
-  <rect x="0" y="64" width="960" height="52" fill="#eef4fc" stroke="#c9d8ee" rx="6"/>
-  <text x="24" y="97" fill="#1f3a5f" font-size="16" font-family="sans-serif">接口层　FastAPI 45 个 HTTP 接口 · JWT 鉴权 · 路由统一挂鉴权依赖</text>
-  <text x="740" y="97" fill="#5b7799" font-size="12" font-family="sans-serif">api/ 9 个路由模块</text>
-
-  <rect x="0" y="128" width="960" height="106" fill="#fff" stroke="#c9d8ee" rx="6"/>
-  <text x="24" y="152" fill="#1f3a5f" font-size="16" font-family="sans-serif">服务层　15 个领域模块（其中事实核对占三层）</text>
-  <g font-family="sans-serif" font-size="12.5" fill="#4a5568">
-    <text x="24" y="180">parser 解析</text><text x="150" y="180">extractor 抽取</text><text x="290" y="180">knowledge 知识库</text>
-    <text x="450" y="180">outline 目录规划</text><text x="600" y="180">generator 章节生成</text><text x="770" y="180">compliance 合规</text>
-    <text x="24" y="202">factcheck 词级核对</text><text x="190" y="202">factgraph 关联校验</text><text x="370" y="202">arith 算术自洽</text>
-    <text x="510" y="202">template 模板</text><text x="640" y="202">exporter 导出</text><text x="770" y="202">export_plan 章节取舍</text>
-    <text x="24" y="224">history 版本</text><text x="150" y="224">auth 认证</text><text x="260" y="224">llm 模型适配</text>
-    <text x="400" y="224">ocr 扫描识别</text>
-  </g>
-
-  <rect x="0" y="246" width="466" height="60" fill="#f7f9fc" stroke="#c9d8ee" rx="6"/>
-  <text x="24" y="270" fill="#1f3a5f" font-size="14" font-family="sans-serif">模型层　任意 OpenAI 兼容服务</text>
-  <text x="24" y="292" fill="#4a5568" font-size="12" font-family="sans-serif">chat / embeddings / 多模态视觉，换模型只改环境变量</text>
-
-  <rect x="486" y="246" width="474" height="60" fill="#f7f9fc" stroke="#c9d8ee" rx="6"/>
-  <text x="510" y="270" fill="#1f3a5f" font-size="14" font-family="sans-serif">数据层　SQLite + 本地目录</text>
-  <text x="510" y="292" fill="#4a5568" font-size="12" font-family="sans-serif">9 张表 · 向量存 float32 二进制 · 迁移 = 拷一个目录</text>
-</svg>
+<h2><span class="no">04</span>一条标书是怎么出来的</h2>
+<div class="flow">
+  <div><b>解析</b>PDF/DOCX<br>表格还原</div>
+  <div><b>抽取</b>七类要求<br>六个标量</div>
+  <div><b>目录</b>要求绑定<br>章节树</div>
+  <div><b>生成</b>检索素材<br>注入要求</div>
+  <div><b>核对</b>三层检查<br>遮罩占位</div>
+  <div><b>合规</b>逐条判定<br>反查章节</div>
+  <div><b>导出</b>模板注入<br>409 门禁</div>
 </div>
+<p class="ev">
+每一步都有落库产物：解析留原文与 <code>parse_warning</code>，抽取留 JSON，目录留 <code>requirement_refs</code>，
+生成留版本快照，核对留 <code>fact_warnings</code>，合规留报告，导出留文件。出问题能定位到具体章节和具体词。
+</p>
+
+<h2><span class="no">05</span>本轮实测：三份真实招标文件重跑</h2>
+<p>用库里三个历史项目做端到端重跑：重新解析 → 重建目录 → 清空正文 → 批量生成 → 合规 → 导出。
+模型为仿真服务 <code>gemma-4-26b-a4b-it</code>（行为仿真，非真实权重）。</p>
 
 <table>
-  <thead><tr><th style="width:22%">层面</th><th style="width:46%">选型</th><th>为什么这么选</th></tr></thead>
+  <thead>
+    <tr><th>项目</th><th>招标原文</th><th>抽取<br>星/资/评/格/料</th><th>章节</th><th>生成</th><th>字数</th><th>待补充</th><th>合规<br>覆盖/总</th><th>导出</th></tr>
+  </thead>
   <tbody>
-    <tr><td>语言 / 框架</td><td>Python 3.10+ · FastAPI 0.141 · SQLAlchemy 2.0 · Pydantic 2.13</td><td>团队可维护性优先；FastAPI 自带 OpenAPI，便于后续对外集成</td></tr>
-    <tr><td>存储</td><td>SQLite（单文件）+ 本地目录</td><td>客户现场零运维：不装数据库、不配连接池，交付即拷目录</td></tr>
-    <tr><td>文档处理</td><td>PyMuPDF 1.27 · python-docx 1.2 · docxtpl 0.20</td><td>PDF 版面分析能力最强；docxtpl 直接复用企业 Word 模板</td></tr>
-    <tr><td>向量检索</td><td>NumPy 内存矩阵 + 入库时 L2 归一化</td><td>替代向量数据库，检索就是一次点积；上限约 5 万切片</td></tr>
-    <tr><td>模型接入</td><td>OpenAI 兼容协议（chat / embeddings / 视觉）</td><td>只依赖事实标准，vLLM、Ollama、Xinference、自建网关通吃</td></tr>
-    <tr><td>OCR</td><td>PaddleOCR（本地）/ 内网视觉模型，可插拔</td><td>无 GPU 现场用 Paddle；有视觉模型则免装重依赖</td></tr>
-    <tr><td>认证</td><td>自实现 pbkdf2_sha256 + HS256 JWT（标准库）</td><td>不引 PyJWT / passlib，离线环境装依赖不踩坑</td></tr>
-    <tr><td>前端</td><td>原生 JS，无构建</td><td>客户现场不需要 Node，改完直接生效</td></tr>
-    <tr><td>部署</td><td>uvicorn / Docker Compose</td><td>单容器可跑；生产建议 2 worker + 反代</td></tr>
+    <tr><td>昌平区园林绿化养护</td><td>106 页 · 6.17 万字</td><td>25 / 8 / 24 / 5 / 15</td><td>18</td><td>18/18</td><td>6,537</td><td>36</td><td>17 / 25</td><td>409 → 200 · 39 KB</td></tr>
+    <tr><td>绿化一队养护（节选）</td><td>5 页 · 0.36 万字</td><td>0 / 1 / 0 / 0 / 0</td><td>18</td><td>18/18</td><td>6,537</td><td>36</td><td><span class="badge b-mid">不可用</span></td><td>409 → 200 · 38 KB</td></tr>
+    <tr><td>智能化系统（样例）</td><td>1 页 · 696 字</td><td>10 / 1 / 0 / 3 / 0</td><td>18</td><td>18/18</td><td>6,537</td><td>36</td><td>7 / 10</td><td>409 → 200 · 39 KB</td></tr>
   </tbody>
 </table>
 
 <div class="note">
-规模：后端 6,249 行 Python、前端 1,301 行、45 个接口、9 张表、14 个服务模块、7 份文档。
-全部状态落在 <code>backend/data/</code> 一个目录：备份 = 打包目录，迁移 = 拷目录，回滚 = 换回旧目录。
+<strong>这张表要这么读：</strong>
+① 三份字数完全一致，是仿真模型 <code>simulate_section</code> 用固定模板逐章拼出来的，<u>不能</u>据此评价文字质量或"针对不同项目写出不同内容"的能力；
+② 合规 17/25 与 7/10 是仿真模型的判定值，真机下会不同；
+③ 「不可用」是设计行为：该项目节选只有 5 页、抽不到星号项，系统明确拒绝给出"缺失 0"式的假合格结论。
 </div>
 
-<h2><span class="no">04</span>四个关键设计取舍</h2>
-
-<h3>① 零中间件：用 SQLite 换运维成本</h3>
-<p>不引 Redis、向量数据库、消息队列。代价是单写入者、内存向量索引只能单进程共享；
-收益是客户现场一条命令就能跑起来，出了问题只需要看一个目录。这个取舍对"卖给内网客户"是正确的，
-但如果要做多租户 SaaS，必须换 pgvector。</p>
-
-<h3>② 防幻觉做成三道闸，而不是一句 prompt 提醒</h3>
-<p>词级核对（金额、日期、证书编号、百分比是否在素材里有出处）→ 关联级核对（这条事实能不能挂在这个主体上）→
-算术核对（单价×数量、分项合计、大小写金额）。查不到出处的事实<strong>直接遮罩成【待补充】</strong>，而不是删掉或保留，
-让投标专员一眼看到"这里要人工补"。存在未处理问题时导出返回 409。</p>
-<p class="ev">仿真验收中，18 处编造事实全部被拦下（18 → 0），这是全系统唯一有量化前后对比的模块。</p>
-
-<h3>③ 要求编号贯穿全流程</h3>
-<p>抽取阶段给每条要求编号（S1 星号项 / Q1 资质 / P1 评分项），目录规划时写进章节的
-<code>requirement_refs</code>，生成时还原成要求原文注入 prompt，合规校验时反查覆盖情况。
-一条要求从"读到"到"写到"到"验到"是同一条线，这是标书类系统最该有的可追溯性。</p>
-
-<h3>④ 解析层为真实文件的具体坑做设计</h3>
-<p>真实招标文件不是干净的文本。系统针对性处理了四类问题，每一类都是实践中踩出来的：</p>
+<h3>同时验证到的四道闸</h3>
 <ul>
-  <li>表格被拍平成单列 → 用版面检测还原 Markdown，星号与它所属的技术条款重新落在同一行</li>
-  <li>一句话被分页切断（条件在上页、否决结论在下页）→ 跨页断句自动合并</li>
-  <li>表格跨页被切开 → 列数相同、后段为纯数据行或重复表头时接回并丢弃重复表头</li>
-  <li>盖章页、签字页是扫描件 → 少量扫描页跳过并记录缺页，超过 30% 才报错，不再整份失败</li>
+  <li><strong>导出门禁</strong>：三份标书均因 36 处未填占位被 409 拦下，带 <code>force=true</code> 才出件。</li>
+  <li><strong>事实核对</strong>：清空知识库后重生成同一章节，模型"顺手"写的 486 万元、证书编号、日期全部被遮罩成【待补充（原写…）】；补回素材后重新核对，有出处的放行、无出处的重遮。</li>
+  <li><strong>合规不可用</strong>：节选文件返回 <code>status=insufficient_input</code> 并附解析提示，界面上显示"本次无法校验"而不是一排 0。</li>
+  <li><strong>表格渲染</strong>：8 列报价明细转真表格并自动进横向节（页面 27.94×21.59cm，边距左右/上下互换，表宽 22.86cm 铺满），表头跨页重复、框线手写不依赖模板样式。</li>
 </ul>
-<p class="ev">修复前后星号项召回 0.667 → 1.0，评分细则 0.667 → 1.0，PDF 与 DOCX 的差距（4/8 对 8/8）被抹平——
-说明此前的差距来自解析，不是模型。</p>
 
-<h2><span class="no">05</span>实测数据</h2>
-
-<table>
-  <thead>
-    <tr><th>样本</th><th>规模</th><th>抽取结果</th><th>生成</th><th>合规</th><th>导出</th></tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>企业样本<br><span class="ev" style="font-size:12px">竞争性磋商</span></td>
-      <td>DOCX<br>26,362 字</td>
-      <td>星号项 20 · 资质 3 · 评分 5<br>预算 98 万 · 截止 2026-06-30 15:00 · 保证金 1 万</td>
-      <td>18 章<br>6,991 字</td>
-      <td>20 条<br>15 覆盖 / 5 部分 / 0 缺失</td>
-      <td>39 KB<br>封面正确</td>
-    </tr>
-    <tr>
-      <td>北京市政府采购<br><span class="ev" style="font-size:12px">园林绿化养护</span></td>
-      <td>PDF 106 页<br>61,722 字</td>
-      <td>星号项 25 · 资质 8 · 评分 24（20 条带分值）<br>预算 93.21 万 · 截止 2026-12-28 09:00</td>
-      <td>18 章<br>6,659 字</td>
-      <td>25 条<br>17 覆盖 / 8 部分 / 0 缺失</td>
-      <td>40 KB<br>封面正确</td>
-    </tr>
-  </tbody>
-</table>
-
-<p>
-两份文件的封面字段（项目名称、编号、采购人、代理机构）全部抽取正确，
-第二份是 106 页的真实政府采购公开文件，含 6 页扫描件，解析成功并明确标出缺页。
-两轮导出均为 HTTP 200，封面、目录域、页码、18 个标题结构正常。
-</p>
-<p class="ev">另有 12 步端到端冒烟测试（解析 → 入库 → 目录 → 生成 → 改写 → 回滚 → 快照恢复 → 模板导出 → 合规 → 导出）全部通过，无回归。</p>
-
-<h2><span class="no">06</span>优势</h2>
-
+<h2><span class="no">06</span>优点（可验证的部分）</h2>
 <div class="box good">
-<h3>1　数据完全不出域</h3>
-<p>不含任何外部 SaaS 调用，不含模型权重，不含遥测。客户可以把它装在不联网的机器上，
-模型用自己的内网服务，招标文件和投标文件始终在本地磁盘。</p>
-<p class="ev">对政府、国企客户这是硬门槛，也是最难被通用云端产品替代的地方。</p>
+<h3>1　落地成本极低</h3>
+<p>一个 Python 进程 + 一个数据目录。没有 Redis、没有向量库、没有消息队列、不需要 DBA。备份是拷目录，迁移是拷目录，升级只替换代码、首次启动自动补建新增表。</p>
+<p class="ev">现场交付时这一条能省掉大量联调时间，也是同类产品最容易翻车的地方。</p>
 
-<h3>2　运维成本几乎为零</h3>
-<p>一个 Python 进程 + 一个数据目录。没有 Redis、没有向量库、没有消息队列，不需要 DBA。
-备份是拷目录，迁移是拷目录，升级只替换代码、首次启动自动补建新增表。</p>
-<p class="ev">现场交付时这一条能省掉大量联调时间，也是竞品最容易翻车的地方。</p>
+<h3>2　防幻觉不靠"提示模型别编"，而靠可判定的后处理</h3>
+<p>允许的事实来源只有两处：企业知识库全部切片 + 招标文件原文，都由系统掌控，不依赖模型自述。
+查不到出处的金额/日期/编号/百分比一律遮罩成【待补充】，并保留原值便于核对；导出时 409 拦截。
+素材是事后补录的，所以还做了"还原重判"：把占位里的原值放回去按当前素材重跑，有出处放行、无出处重遮、无原值的占位保留。</p>
+<p class="ev">实测：遮罩 3 处 → 补录业绩与资质 → 重判放行 2 处、重遮 1 处、无原值占位 1 处保留。</p>
 
-<h3>3　防幻觉不靠"提示模型别编"，而靠三道可验证的闸</h3>
-<p>词级、关联级、算术级三层核对，查不到出处就遮罩，导出时 409 拦截。
-出处只有两处：企业知识库全部切片 + 招标文件原文，都由系统掌控，不依赖模型自述。
-这一层是标书场景真正的差异化——用通用大模型写标书，编造业绩和资质是致命问题。</p>
-<p>判定时机上也补了一道：事实是在生成那一刻判的，那时知识库往往还没录素材。
-所以新增「还原重判」——把占位里的原值放回去，按当前素材重跑一次，
-有出处的自动放行、仍查不到的重新遮回去，没有原值的（本来就是让人填的）原样保留。
-实测：遮罩 3 处 → 补录业绩与资质 → 重新核对放行 2 处、重遮 1 处、无原值占位 1 处保留。</p>
-<p class="ev">仿真验收 18 处编造 → 0 处通过；补录素材后的解锁路径已用进程内接口跑通。</p>
+<h3>3　要求可追溯</h3>
+<p>每条要求有编号，绑定章节，生成时注入原文，合规时反查章节。客户问"这条废标条款你响应在哪一章"，系统能直接答，不用全文检索。</p>
 
-<h3>4　要求可追溯，出问题能定位</h3>
-<p>每条要求有编号，绑定章节，生成时注入原文，校验时反查。
-客户问"这条废标条款你响应在哪一页"，系统能直接答。</p>
+<h3>4　为真实文件的脏数据做过工程</h3>
+<p>表格还原、跨页断句合并、跨页表格接回、扫描页降级、字间空格字段名、前附表三列结构、多个字段挤在同一行——这些都是被真实文件逼出来的修复，不是理论设计。</p>
+<p class="ev">本轮最后一个：原文「项目编号：…招标人：…代理机构：…项目预算：…」整行连写，贪婪取值把后三个字段一起吞掉，导致封面招标人空白；改为读到下一个字段名即止。</p>
 
-<h3>5　为真实文件的脏数据做过工程</h3>
-<p>表格还原、跨页合并、扫描页降级、字间空格字段名、前附表三列结构——这些都是真实文件逼出来的修复，
-不是理论设计。系统已经能在 106 页的真实政府采购文件上跑通。</p>
+<h3>5　导出件是能装订的东西</h3>
+<p>模板注入 + 目录域 + 页码 + 表格（含横向页）+ 占位加粗。不是"生成一段文字让用户自己排版"。</p>
 </div>
 
-<h2><span class="no">07</span>不足</h2>
-
+<h2><span class="no">07</span>不足（不回避的部分）</h2>
 <div class="box bad">
-<h3>1　评分项、材料清单、星号项三项已补齐</h3>
-<p>评分项原为 <strong>0 条</strong>（评分表没有独立分值列，分值写在评分标准文字里），现改为结构化表格解析：
-<strong>0 → 24 条，20 条带分值</strong>。材料清单原为 <strong>0 条</strong>，现按「第七章 投标文件格式」的
-「分组 → 二级条目 → 三级条目」结构抽取，并给条目前缀上分组名：
-<strong>0 → 15 条</strong>，形如「资格证明文件：营业执照等证明文件」「商务技术文件：投标书（实质性格式）」，
-可直接当装订清单用。星号项原为 50 条虚高，现为 25 条。
-</p>
+<h3>1　真机基线没建立 <span class="badge b-bad">结构性</span></h3>
+<p>所有效果数据（抽取召回、合规判定、生成质量、编造数量）都来自仿真模型。仿真模型是按 26B 模型的能力档位写的规则程序，它能验证"链路是否通畅、闸门是否生效"，但<strong>不能证明</strong>真实模型的召回率与写作质量。切换成本很低（只改 <code>LLM_BASE_URL</code> 与 <code>LLM_MODEL</code>），但必须在真机上重跑一遍验收集。</p>
 
-<h3>2　星号项噪音已收敛</h3>
-<p>同一份文件原先抽出 50 条"实质性条款"，把采购需求里的普通技术要求也判了进来。
-现在加了四道过滤：滤掉"本文件中标识★的条款均为实质性要求"这类说明句、滤掉短标题残片、
-去重改用前 40 字指纹、并把规则兜底限制在"模型抽出不足 20 条"时才启用。
-<strong>50 → 25 条</strong>，合规校验也从 50 条虚高降到 25 条实打实（17 覆盖 / 8 部分 / 0 缺失）。</p>
+<h3>2　内容同质性：三份标书正文完全相同</h3>
+<p>6,537 字、逐字一致。这是仿真模型的固定模板导致的，但结论要说清楚：<strong>本轮没有验证"不同招标文件生成不同内容"这件事</strong>。真实模型下这一点通常会自然满足，但同样需要真机证据。</p>
 
-<h3>3　全部效果数据来自仿真模型</h3>
-<p>目前用于验证的是按 <code>gemma-4-26b-a4b-it</code> 能力档位做的行为仿真，它会真读文本、按规则抽取与写作，
-但文风是模板化的。生成的 18 章正文开头句式雷同，就是这个原因。
-<strong>换真实模型后，抽取召回和成文质量都还没有基线数据。</strong></p>
+<h3>3　输入不完整时只能提示，不能补</h3>
+<p>绿化一队项目只上传了 5 页节选，星号项与评分项都抽不到。系统现在会明确返回"结论不可用"，但无法替用户补齐文件。实际投标中这类"只拿到公告"的情况很常见，产品层面应给出更前置的拦截（上传时校验页数/章节构成）。</p>
 
-<h3>4　事实核对是词汇级与算术级，不是语义级</h3>
-<p>能抓住"数字在素材里找不到"，抓不住"这句话的意思和素材相反"。
-也可能误遮罩——素材里存在但表述不同（如"肆佰捌拾陆万元"对"486 万元"）时有漏判风险。</p>
+<h3>4　扫描页不装 OCR 就会缺内容</h3>
+<p>昌平项目 106 页里有 6 页（43/79/82/83/105/106）是扫描页，<code>OCR_PROVIDER=none</code> 时直接跳过并写进 <code>parse_warning</code>。缺的页里可能就是星号项——这是<strong>已知且已声明</strong>的缺口，不是静默丢失，但仍然是风险。</p>
 
-<h3>5　单机架构的上限</h3>
-<p>SQLite 单写入者；向量索引在进程内存里，多 worker 会各持一份不一致的索引（当前只能单 worker）；
-切片规模上限约 5 万。超过这个量级要换 pgvector，届时 <code>search()</code> 需重写。</p>
+<h3>5　多标段 / 多包不支持</h3>
+<p>真实项目常拆 6 个包、每包独立限价与养护面积。当前 <code>budget</code> 是单值、目录不按包拆分，分包投标无法直接使用。数据模型要先定"按包建项目"还是"一项目多包"。</p>
 
-<h3>6　产品化功能缺口</h3>
-<p>无多标段/多包（一个包建一个项目，包间不能共享素材与章节）；
-无多人协同与审批流；无对外 API；导出模板只能靠改 Word 文件里的变量，没有可视化编辑。
-扫描件不装 OCR 时内容直接缺失（真实文件 106 页缺 6 页）。</p>
+<h3>6　表格与版式的边界情况</h3>
+<p>列宽按字符数估算，不看词，英文长单词会略估宽；横向节的页眉页脚继承只验证了 XML 结构（页面尺寸、边距、<code>orient</code> 均正确），Word 里的目视效果未确认；名称以括号结尾（如"某某有限公司（分公司）"）会被清洗逻辑削掉半个括号。</p>
+
+<h3>7　工程健壮性欠账</h3>
+<p>批量生成在进程内跑，服务重启会丢任务状态；父子章节在导出计划里未做去重（父章与子章同时入选时内容重复）。</p>
 </div>
 
 <h2><span class="no">08</span>可优化性</h2>
 <p>按"对交付质量的影响"排序，而不是按开发成本排序。</p>
 
 <table>
-  <thead><tr><th style="width:8%">优先级</th><th style="width:26%">事项</th><th>为什么先做这个</th><th style="width:16%">形态</th></tr></thead>
+  <thead><tr><th style="width:8%">优先级</th><th style="width:24%">事项</th><th>为什么先做这个</th><th style="width:14%">形态</th></tr></thead>
   <tbody>
     <tr>
       <td><span class="pri p0">P0</span></td>
-      <td>评分表抽取 <span class="badge b-ok">已完成</span></td>
-      <td>针对评分表结构做表格解析，分值可从单元格或评分标准文字里取；模型漏抽时用解析结果兜底。实测 0 → 24 条</td>
-      <td>已落地</td>
+      <td>真实模型基线评测</td>
+      <td>同一批文件、同一套标注，在真机上跑一遍拿到召回/精确率。否则所有质量结论都不可信，也无法回答"比人工快多少、准多少"</td>
+      <td>评测集 + 报告</td>
     </tr>
     <tr>
-      <td><span class="pri p1">P1</span></td>
-      <td>材料清单抽到条目级 <span class="badge b-ok">已完成</span></td>
-      <td>按「分组 → 条目」结构解析第七章，条目自动带分组前缀；处理了一行粘两个条目的情况。实测 0 → 15 条</td>
+      <td><span class="pri p0">P0</span></td>
+      <td>评分表抽取 <span class="badge b-ok">已完成</span></td>
+      <td>针对评分表结构做表格解析，分值从单元格或评分标准文字里取，模型漏抽时用规则兜底。实测 0 → 24 条（20 条带分值）</td>
       <td>已落地</td>
     </tr>
     <tr>
@@ -345,134 +261,84 @@
     </tr>
     <tr>
       <td><span class="pri p0">P0</span></td>
-      <td>真实模型基线评测</td>
-      <td>同一批文件、同一套标注，在真机上跑一遍，拿到召回/精确率基线。否则所有质量结论都不可信</td>
-      <td>评测集 + 报告</td>
-    </tr>
-    <tr>
-      <td><span class="pri p0">P0</span></td>
       <td>输入完整性检查 <span class="badge b-ok">已完成</span></td>
-      <td>文件缺少评分办法 / 投标文件格式 / 资格要求 / 采购需求时明确告警，并区分"文档本身没有"与"有但没抽到"。
-          避免只传公告时抽取全为 0、合规显示"缺失 0"的虚假安全感</td>
+      <td>缺四类必备章节时明确告警并区分"文档没有"与"有但没抽到"，避免只传公告时抽取全为 0、合规显示"缺失 0"的虚假安全感</td>
       <td>已落地</td>
     </tr>
     <tr>
       <td><span class="pri p0">P0</span></td>
       <td>事实核对可还原重判 <span class="badge b-ok">已完成</span></td>
-      <td>遮罩是单向的，事后补录素材也解锁不了。改为先还原占位里的原值再重判，有出处放行、无出处重遮，
-          无原值占位保留。导出闸门同时拦「未处理问题」与「待补充占位」，实测有占位返回 409、补齐后 200</td>
+      <td>遮罩原本是单向的，补录素材也解锁不了。改为先还原占位里的原值再重判；导出闸门同时拦"未处理问题"与"待补充占位"，实测有占位 409、补齐 200</td>
       <td>已落地</td>
     </tr>
     <tr>
       <td><span class="pri p0">P0</span></td>
-      <td>封面字段串值与合规"假绿" <span class="badge b-ok">已完成</span></td>
-      <td>「项目编号：…招标人：…代理机构：…」挤在一行时，贪婪取值会把后面几个字段一起吞掉，
-          再被关键词校验整条丢掉，封面招标人变空白。改为读到下一个字段名即止，并补了无「（项目名称）」
-          标记时的封面标题兜底。合规侧：抽不到星号项时返回 <code>insufficient_input</code>，
-          不再显示「覆盖 0 / 缺失 0」这种看着像全部合规的全零报告</td>
+      <td>封面字段串值与合规假绿 <span class="badge b-ok">已完成</span></td>
+      <td>多字段挤一行时贪婪取值吞掉后续字段、封面招标人变空；抽不到星号项时合规返回 <code>insufficient_input</code> 而非全零报告</td>
       <td>已落地</td>
     </tr>
     <tr>
       <td><span class="pri p0">P0</span></td>
       <td>导出表格渲染 <span class="badge b-ok">已完成</span></td>
-      <td>模型写「投标报价明细」「业绩一览表」给的是 Markdown 表格，原来逐行成段，Word 里变成一串竖线文本，
-          列与列的对应关系全丢。现在识别「表头 + 分隔行 + 数据行」转成真表格：表头加粗居中、跨页重复、
-          按 <code>:---:</code> 控制列对齐、单元格内占位仍加粗。列宽按内容长度分配（汉字算 2 个半角宽，
-          取 75 分位定权重，每列保底 1.2cm），并在注入企业模板后按主文档可用宽度重算——
-          否则「序号」两字列和「评分标准」整段列一样宽，后者会被挤成一条竖缝。列数 ≥ 7 时该表自动
-          插进横向节（前后各一个分节符，横向页宽 = 原页高，边距左右/上下互换），表格宽度按横向正文区
-          重算，8 列报价格实测 22.86cm 铺满。框线是手写
-          <code>w:tblBorders</code>，不依赖模板里有没有 Table Grid 样式</td>
+      <td>Markdown 表格转真表格：表头加粗居中、跨页重复、按标记对齐、列宽按内容分配；7 列以上自动进横向节，8 列报价表实测铺满 22.86cm</td>
       <td>已落地</td>
     </tr>
     <tr>
       <td><span class="pri p1">P1</span></td>
       <td>多标段 / 多包支持</td>
-      <td>真实项目常拆 6 个包、每包独立限价与养护面积，当前 budget 是单值、目录不按包拆分，分包投标无法直接使用</td>
+      <td>先定"按包建项目"还是"一项目多包"，再改数据模型与目录拆分；分包投标是刚需场景</td>
       <td>数据模型扩展</td>
     </tr>
     <tr>
       <td><span class="pri p1">P1</span></td>
       <td>任务持久化</td>
-      <td>当前批量生成在进程内，服务重启会丢任务状态。长文档场景需要落库 + 可续跑</td>
-      <td>作业表 + 状态机</td>
+      <td>批量生成与合规校验在进程内跑，重启丢状态。长文档场景需要落库 + 可续跑</td>
+      <td>任务表 + 断点续跑</td>
     </tr>
     <tr>
       <td><span class="pri p1">P1</span></td>
       <td>OCR 默认可用</td>
-      <td>真实文件必然含扫描页。把 PaddleOCR 纳入标准安装，或把"缺页"从提示升级为导出前阻断确认</td>
-      <td>依赖 + 流程</td>
+      <td>扫描页是最常见的输入形态；PaddleOCR 装不上时应能明确降级到内网视觉模型，而不是跳过页面</td>
+      <td>部署包 + 降级链</td>
     </tr>
     <tr>
-      <td><span class="pri p1">P1</span></td>
+      <td><span class="pri p2">P2</span></td>
       <td>父子章节去重</td>
-      <td>目录里"第一章 XX"和"1.1 XX"各生成一段，导出后看着像重复，观感与篇幅都受影响</td>
-      <td>目录规划调整</td>
-    </tr>
-    <tr>
-      <td><span class="pri p1">P1</span></td>
-      <td>向量层可选 pgvector</td>
-      <td>解除单 worker 限制与 5 万切片上限；保留 SQLite 作为默认，按规模切换</td>
-      <td>检索实现可切换</td>
+      <td>导出计划里父章与子章同时入选会造成内容重复，按"父章有子章则只输出子章"处理</td>
+      <td>导出计划规则</td>
     </tr>
     <tr>
       <td><span class="pri p2">P2</span></td>
-      <td>多标段 / 多包</td>
-      <td>一个招标文件拆多个包是常态，目前要建多个项目，素材与章节不能复用</td>
-      <td>数据模型扩展</td>
-    </tr>
-    <tr>
-      <td><span class="pri p2">P2</span></td>
-      <td>协同与审批流</td>
-      <td>标书是多人协作产物（商务 / 技术 / 报价），需要分工、会签、留痕</td>
-      <td>角色细化 + 流程</td>
-    </tr>
-    <tr>
-      <td><span class="pri p2">P2</span></td>
-      <td>模板可视化编辑</td>
-      <td>目前改封面版式要直接改 Word 文件，业务人员做不了</td>
-      <td>前端编辑器</td>
+      <td>上传时前置校验</td>
+      <td>页数过少、章节构成明显不完整时直接提示重新上传，比"解析完再告诉你不可用"体验好</td>
+      <td>上传接口</td>
     </tr>
     <tr>
       <td><span class="pri p3">P3</span></td>
-      <td>商业情报智能体</td>
-      <td>客户采购情报、竞争对手画像、商业机会发现——已写入路线图，需先建可溯源的情报底座</td>
-      <td>新产品线</td>
+      <td>表格列宽按词估算</td>
+      <td>现在只按字符数，英文长单词会略估宽；影响观感不影响正确性</td>
+      <td>细节优化</td>
     </tr>
   </tbody>
 </table>
 
-<div class="note">
-<strong>关于 P3 的一条红线：</strong>情报模块只采公开信息、必须可溯源可过期，不做任何串标辅助。
-这条边界写进了路线图，不是口头承诺——它对政府客户是必须的。
-</div>
-
-<h2><span class="no">09</span>结论与建议</h2>
+<h2><span class="no">09</span>结论与下一步</h2>
 <p>
-系统已经<strong>过了"能不能跑"的阶段</strong>：两份真实招标文件端到端跑通，导出件封面、目录、章节结构正常，
-防幻觉与合规两条保障线都在工作，冒烟测试无回归。作为内部工具，现在就可以投入试运行。
+这个系统现在的状态是：<strong>工程链路完整、闸门可信、交付件可用</strong>，但<strong>质量数据全部是仿真口径</strong>。
+对甲方能讲的是"流程与防线已经验证过"，不能讲的是"我们比人工准多少"——后者要等真机评测。
 </p>
-<p>
-但<strong>还没到"能不能信"的阶段</strong>。三个 P0（评分项、材料清单、星号项噪音）已在本轮全部修掉，
-实测评分 0 → 24 条、材料 0 → 15 条、星号 50 → 25 条。剩下<strong>唯一的结构性短板是：
-所有质量数据仍来自仿真模型</strong>。真机基线不建立，系统给出的"合规校验通过"依旧不算安全信号——
-它只覆盖了它抽到的那部分要求。
-</p>
-
-<h3>建议接下来只做三件事</h3>
-<ol>
-  <li><strong>接入真实模型，跑一遍基线</strong>。不用改代码，只改两个环境变量。拿到真实召回率后再决定要不要调 prompt。</li>
-  <li><strong>人工核对一轮抽取出品</strong>。评分项、材料清单现在都是规则 + 模型双路产出，
-      拿 2-3 份真机文件逐条对一遍原文，把误报的规则词补进过滤表——这一步比继续加功能更值。</li>
-  <li><strong>锁定部署规格并写进交付文档</strong>。单 worker、OCR 是否启用、数据目录备份策略——这三条现在还是"建议"，应该变成"要求"。</li>
-</ol>
-<p>
-做完这三件事，系统的结论可以从"能用"改成"可信"。功能层面已经不缺东西了，
-缺的是<strong>在真实模型和真实文件上的量化证据</strong>。
-</p>
+<p><strong>建议的下一步顺序：</strong></p>
+<ul>
+  <li>① 接一台真机模型（只改两个环境变量），跑现有验收集，产出真实召回/精确率与生成样本；</li>
+  <li>② 用真机结果回填本报告第 05、07 节的口径，把"仿真"换成"实测"；</li>
+  <li>③ 定多标段的建模方式（按包建项目更简单，一项目多包更贴近真实），再动手改数据模型；</li>
+  <li>④ 补任务持久化，让批量生成能跨重启续跑。</li>
+</ul>
 
 <div class="foot">
-私有化 AI 标书生成系统 · 项目汇报　|　生成于 2027-01-01　|　数据来源：本机实测（两份真实招标文件 + 12 步冒烟测试 + 三轮仿真验收）
+本报告中的功能与闸门结论均有可复跑的验证记录（进程内接口测试 + 真实服务 smoke）；<br>
+所有涉及"质量高低"的数字均来自仿真模型 <code>gemma-4-26b-a4b-it</code>，不代表真实权重表现。<br>
+代码规模：后端 7,094 行 / 前端 1,859 行 / 16 个服务模块 / 48 个接口 / 9 张表。
 </div>
 
 </div>
