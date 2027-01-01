@@ -170,14 +170,26 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
-| [prescan()](file:///workspace/backend/app/services/extractor.py#L35-L40) | L35 | 正则预扫描 `★ ▲ 否决投标 视为无效 实质性要求`、截止时间、保证金 |
-| [extract()](file:///workspace/backend/app/services/extractor.py#L86-L116) | L86 | 分窗抽取主流程 |
-| [_merge()](file:///workspace/backend/app/services/extractor.py#L119-L229) | L119 | 多窗结果合并去重；**规则候选兜底补入星号项** |
-| [to_json()](file:///workspace/backend/app/services/extractor.py#L252-L253) / [from_json()](file:///workspace/backend/app/services/extractor.py#L256-L260) | L252/L256 | 与 `Tender.extracted_json` 互转 |
+| [prescan()](file:///workspace/backend/app/services/extractor.py#L62-L73) | L62 | 正则预扫描废标条款、截止时间、保证金、预算四类候选 |
+| [_build_hint()](file:///workspace/backend/app/services/extractor.py#L119-L148) | L119 | 把四类候选拼成每个窗口的提示块 |
+| [extract()](file:///workspace/backend/app/services/extractor.py#L150-L174) | L150 | 分窗抽取主流程 |
+| [_merge()](file:///workspace/backend/app/services/extractor.py#L177-L290) | L177 | 多窗结果合并去重；**规则候选兜底补入星号项** |
+| [_fill_scalars_from_prescan()](file:///workspace/backend/app/services/extractor.py#L376-L393) | L376 | 截止时间/保证金/预算的兜底与归一（模型漏答或答脏时纠正） |
+| [to_json()](file:///workspace/backend/app/services/extractor.py#L396-L397) / [from_json()](file:///workspace/backend/app/services/extractor.py#L400-L404) | L396/L400 | 与 `Tender.extracted_json` 互转 |
 
 抽取采用「规则预扫描 + LLM 分窗」两步，而不是直接扔给模型：
 预扫描给出高召回候选清单塞进每个窗口的 prompt，显著降低长文档漏项率。
 合并阶段若预扫描命中的候选在模型输出里找不到，**直接补入** `star_requirements`。
+
+废标条款的判定词表覆盖的是**真实公文的写法**，不只是 `★` 和「否决投标」：
+后缀否定句「审核不通过的投标无效」「其响应文件无效」「将导致响应文件无效」、
+拒收句「…将拒绝接收」「不予受理」、结论句「资格审查不合格」「废标」都算。
+政府采购与竞争性磋商文件里几乎没有星号，靠这一层才捞得回来。
+
+`bid_deadline` / `bid_bond` / `budget` 三个字段除了在 prompt 里给候选，
+在 `_merge` 之后还要过一遍归一：模型漏答就从候选补，模型答成
+「860 万元 投标截止时间：… 保证金：10 万元」这种粘连串时按候选纠正，
+金额个数不为 1 一律视为脏值。
 
 > 这是刻意的「偏心」设计：星号项误报的成本是人工看一眼，漏报的成本是废标。
 

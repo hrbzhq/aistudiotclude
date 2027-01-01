@@ -21,23 +21,56 @@ from .parser import window_text
 
 logger = logging.getLogger(__name__)
 
+# 废标条款的真实写法远比「★/否决投标」多样。政府采购与竞争性磋商文件里，
+# 最常见的是后缀否定句：「审核不通过的投标无效」「其响应文件无效」
+# 「否则，将导致响应文件无效」「…将拒绝接收」。只认「视为无效」会整类漏掉，
+# 而漏掉一条废标条款的代价远高于多报几条让人工看一眼。
 STAR_PATTERN = re.compile(
-    r"[^\n]{0,300}?(?:[★▲]|\*{1,2}\s*(?=\d)|否决(?:其)?投标|视为无效|按无效标处理|实质性要求)[^\n]{0,300}",
+    r"[^\n]{0,300}?(?:"
+    r"[★▲]"
+    r"|\*{1,2}\s*(?=\d)"
+    r"|否决(?:其)?(?:投标|响应)"
+    r"|投标无效|无效投标"
+    r"|响应文件无效|无效响应|响应无效"
+    r"|视为无效|按无效标处理|作无效(?:标|响应)处理"
+    r"|废标"
+    r"|拒绝接收|不予受理"
+    r"|资格审查不合格|符合性审查不合格"
+    r"|实质性要求"
+    r")[^\n]{0,300}",
 )
 
+# 截止时间的真实写法：「提交首次响应文件的截止时间」「响应文件递交截止时间」
 DEADLINE_PATTERN = re.compile(
-    r"[^\n]{0,60}?(?:投标截止时间|递交投标文件截止时间|开标时间)[^\n]{0,80}"
+    r"[^\n]{0,60}?(?:"
+    r"投标截止时间|报价截止时间"
+    r"|(?:递交|提交)(?:首次)?(?:投标|响应)?文件(?:的)?(?:递交)?截止时间"
+    r"|响应文件截止时间"
+    r"|开标时间|开启时间|磋商时间"
+    r")[^\n]{0,100}"
 )
 
-BOND_PATTERN = re.compile(r"[^\n]{0,60}?(?:投标保证金|保证金金额)[^\n]{0,100}")
+BOND_PATTERN = re.compile(
+    r"[^\n]{0,60}?(?:投标保证金|磋商保证金|保证金金额|保证金数额)[^\n]{0,100}"
+)
+
+BUDGET_PATTERN = re.compile(
+    r"[^\n]{0,60}?(?:采购预算|项目预算|预算金额|最高限价|招标控制价|采购控制价)[^\n]{0,80}"
+)
 
 
 def prescan(text: str, limit: int = 80) -> dict[str, list[str]]:
-    """规则预扫描，返回候选清单供 prompt 参考。"""
+    """规则预扫描，返回候选清单供 prompt 参考与字段兜底。"""
     stars = _dedup([m.group(0).strip() for m in STAR_PATTERN.finditer(text)])[:limit]
     deadlines = _dedup([m.group(0).strip() for m in DEADLINE_PATTERN.finditer(text)])[:10]
     bonds = _dedup([m.group(0).strip() for m in BOND_PATTERN.finditer(text)])[:10]
-    return {"star_candidates": stars, "deadline_candidates": deadlines, "bond_candidates": bonds}
+    budgets = _dedup([m.group(0).strip() for m in BUDGET_PATTERN.finditer(text)])[:10]
+    return {
+        "star_candidates": stars,
+        "deadline_candidates": deadlines,
+        "bond_candidates": bonds,
+        "budget_candidates": budgets,
+    }
 
 
 def _dedup(items: list[str], min_len: int = 8) -> list[str]:
@@ -83,21 +116,46 @@ _WINDOW_PROMPT = """下面是招标文件的一个片段（第 {idx}/{total} 段
 """
 
 
+def _build_hint(prescan_result: dict[str, list[str]]) -> str:
+    """把预扫描结果拼成提示块。
+
+    星号项之外，时间节点 / 保证金 / 预算的候选也一并给出：
+    这三项是前附表里的固定字段，模型分窗阅读时经常只读到引用句
+    （「见磋商须知前附表」）而拿不到真实数值，导致导出标书封面与报价页留空。
+    """
+    blocks: list[str] = []
+
+    if prescan_result.get("star_candidates"):
+        sample = "\n".join(f"- {s}" for s in prescan_result["star_candidates"][:40])
+        blocks.append(
+            "以下是规则预扫描出的疑似星号项/否决项，请优先核对并纳入 star_requirements"
+            f"（仍需以片段原文为准）：\n{sample}"
+        )
+    for key, fields, label in (
+        ("deadline_candidates", "bid_deadline", "投标截止时间/开标时间"),
+        ("bond_candidates", "bid_bond", "投标保证金金额"),
+        ("budget_candidates", "budget", "采购预算/最高限价"),
+    ):
+        items = prescan_result.get(key) or []
+        if not items:
+            continue
+        sample = "\n".join(f"- {s}" for s in items[:8])
+        blocks.append(
+            f"以下是规则预扫描出的{label}候选，请据此填写 {fields}"
+            f"（仍需以片段原文为准，片段中若无数值请留空）：\n{sample}"
+        )
+    return ("\n".join(blocks) + "\n") if blocks else ""
+
+
 def extract(text: str) -> TenderExtraction:
     """完整抽取：分窗 → 逐窗抽取 → 合并。"""
     prescan_result = prescan(text)
     windows = window_text(text, settings.llm_context_chars)
     logger.info("招标文件长度 %s 字符，切分为 %s 个窗口", len(text), len(windows))
 
+    star_hint = _build_hint(prescan_result)
     partials: list[dict] = []
     for idx, window in enumerate(windows, start=1):
-        star_hint = ""
-        if prescan_result["star_candidates"]:
-            sample = "\n".join(f"- {s}" for s in prescan_result["star_candidates"][:40])
-            star_hint = (
-                "以下是规则预扫描出的疑似星号项/否决项，请优先核对并纳入 star_requirements"
-                f"（仍需以片段原文为准）：\n{sample}\n"
-            )
         try:
             data = llm.chat_json(
                 _SYSTEM,
@@ -135,6 +193,9 @@ def _merge(partials: list[dict], prescan_result: dict[str, list[str]]) -> Tender
             if value:
                 setattr(merged, field, value)
                 break
+
+    # 模型漏答时用预扫描候选兜底：这三个字段一旦为空，标书封面与报价页就会留空
+    _fill_scalars_from_prescan(merged, prescan_result)
 
     # ---- 星号项 ----
     seen_star: set[str] = set()
@@ -247,6 +308,89 @@ def _as_float(value: object) -> float:
         return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return 0.0
+
+
+# 金额：「1万元」「98 万元」「1,000,000元」
+_AMOUNT_RE = re.compile(r"([0-9][0-9,]*(?:\.[0-9]+)?\s*(?:万元|元))")
+# 完整时间：「2026 年 6 月 30 日 15 时 00 分」「2026年6月30日15:00」
+_DATETIME_RE = re.compile(
+    r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2})\s*[:：时]\s*(\d{1,2})\s*分?"
+)
+# 只有日期：「2026 年 6 月 30 日」
+_DATE_RE = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
+
+
+def _pick_deadline(candidates: list[str]) -> str:
+    """从截止时间候选里取第一个带时刻的，退而求其次取只有日期的。"""
+    for cand in candidates:
+        m = _DATETIME_RE.search(cand)
+        if m:
+            year, month, day, hour, minute = m.groups()
+            return f"{year}年{int(month)}月{int(day)}日{int(hour)}:{minute}"
+    for cand in candidates:
+        m = _DATE_RE.search(cand)
+        if m:
+            year, month, day = m.groups()
+            return f"{year}年{int(month)}月{int(day)}日"
+    return ""
+
+
+def _pick_amount(candidates: list[str], keywords: tuple[str, ...]) -> str:
+    """从候选里取金额，优先取紧跟关键词的那个，避免拿到同段的其它数字。"""
+    for cand in candidates:
+        for keyword in keywords:
+            m = re.search(keyword + r"[^0-9]{0,10}" + r"([0-9][0-9,]*(?:\.[0-9]+)?\s*(?:万元|元))", cand)
+            if m:
+                return re.sub(r"\s+", "", m.group(1))
+        m = _AMOUNT_RE.search(cand)
+        if m:
+            return re.sub(r"\s+", "", m.group(1))
+    return ""
+
+
+def _normalize_deadline(value: str, candidates: list[str]) -> str:
+    """截止时间只保留日期与时刻，取不到就退回候选。"""
+    m = _DATETIME_RE.search(value)
+    if m:
+        year, month, day, hour, minute = m.groups()
+        return f"{year}年{int(month)}月{int(day)}日{int(hour)}:{minute}"
+    m = _DATE_RE.search(value)
+    if m:
+        year, month, day = m.groups()
+        return f"{year}年{int(month)}月{int(day)}日"
+    return _pick_deadline(candidates) or value
+
+
+def _normalize_amount(value: str, candidates: list[str], keywords: tuple[str, ...]) -> str:
+    """金额字段只应包含一个金额。
+
+    模型偶尔会把后续几行粘进来（「预算：860 万元 投标截止时间：… 保证金：10 万元」），
+    这种值出现在封面比留空更难发现，所以金额个数不为 1 时改用规则候选。
+    """
+    amounts = _AMOUNT_RE.findall(value)
+    if len(amounts) == 1:
+        return re.sub(r"\s+", "", amounts[0])
+    return _pick_amount(candidates, keywords) or value
+
+
+def _fill_scalars_from_prescan(merged: TenderExtraction, prescan_result: dict[str, list[str]]) -> None:
+    """把三个关键标量补齐并归一。
+
+    模型漏答时用规则候选兜底；模型答了但格式脏（多个金额、夹带后文）时也按候选纠正。
+    """
+    merged.bid_deadline = _normalize_deadline(
+        merged.bid_deadline, prescan_result.get("deadline_candidates") or []
+    )
+    merged.bid_bond = _normalize_amount(
+        merged.bid_bond,
+        prescan_result.get("bond_candidates") or [],
+        ("保证金金额", "保证金数额", "保证金"),
+    )
+    merged.budget = _normalize_amount(
+        merged.budget,
+        prescan_result.get("budget_candidates") or [],
+        ("采购预算", "项目预算", "预算金额", "最高限价", "招标控制价", "采购控制价"),
+    )
 
 
 def to_json(extraction: TenderExtraction) -> str:
