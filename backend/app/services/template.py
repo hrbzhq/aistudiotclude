@@ -267,9 +267,16 @@ def build_context(
     project: BidProject,
     extraction: TenderExtraction,
     bidder_name: str = "",
+    included_ids: set[int] | None = None,
 ) -> dict:
-    """构造模板渲染上下文。"""
-    sections = list(project.sections)
+    """构造模板渲染上下文。
+
+    included_ids 非空时只暴露本次要输出的章节，保证自定义模板里
+    {% for s in sections %} 的循环结果与正文锚点注入的内容一致。
+    """
+    sections = [
+        s for s in project.sections if included_ids is None or s.id in included_ids
+    ]
     word_count = sum(len(s.content or "") for s in sections)
 
     by_title: dict[str, str] = {}

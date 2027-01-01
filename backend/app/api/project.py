@@ -21,7 +21,7 @@ from ..schemas import (
     SectionUpdate,
     TenderExtraction,
 )
-from ..services import compliance, exporter, extractor, factcheck, generator, history, outline, llm
+from ..services import compliance, exporter, export_plan, extractor, factcheck, generator, history, outline, llm
 
 router = APIRouter(prefix="/api", tags=["标书项目"])
 
@@ -294,6 +294,7 @@ def export_project(
     bidder_name: str = "",
     template_id: int | None = None,
     force: bool = False,
+    auto_filter: bool = True,
     db: Session = Depends(get_db),
 ) -> FileResponse:
     project = db.get(BidProject, project_id)
@@ -334,6 +335,8 @@ def export_project(
             extraction,
             bidder_name=bidder_name,
             template_path=template_path,
+            tender_text=tender.raw_text if tender else "",
+            auto_filter=auto_filter,
         )
     except Exception as exc:
         raise HTTPException(502, f"导出失败：{exc}") from exc
@@ -343,6 +346,22 @@ def export_project(
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         filename=path.name,
     )
+
+
+@router.get("/projects/{project_id}/export-plan", summary="导出计划：本次输出哪些章节")
+def get_export_plan(project_id: int, auto_filter: bool = True, db: Session = Depends(get_db)) -> dict:
+    """按招标特征算一遍章节取舍，供前端在导出前预览与被省的章节及原因。"""
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+
+    tender = db.get(Tender, project.tender_id)
+    plan = export_plan.build_plan(
+        project,
+        tender.raw_text if tender else "",
+        enabled=auto_filter,
+    )
+    return plan
 
 
 @router.get("/projects/{project_id}/pending-placeholders", summary="统计待补充占位")

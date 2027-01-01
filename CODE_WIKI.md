@@ -42,6 +42,7 @@
 │       ├── factgraph.py 关联校验：主体与事实的对应关系是否成立
 │       ├── arith.py     算术自洽：分项合计、单价×数量、大小写金额
 │       ├── exporter.py  正文渲染
+│       ├── export_plan.py 按招标特征决定哪些章节进导出件
 │       ├── template.py  导出模板：内置生成、上传校验、两阶段渲染
 │       └── history.py   章节版本历史与标书快照
 ├── backend/scripts/
@@ -256,12 +257,34 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
-| [export_bid_document()](file:///workspace/backend/app/services/exporter.py#L36-L60) | L36 | 主入口：选模板 → 构建正文 → 交给 template 渲染 |
-| [build_body_document()](file:///workspace/backend/app/services/exporter.py#L63-L71) | L63 | 把章节渲染成独立正文文档（Heading 1/2 + 公文版式） |
-| [_set_font()](file:///workspace/backend/app/services/exporter.py#L75-L86) | L75 | **通过 `w:rFonts` 的 `w:eastAsia` 设中文字体**（python-docx 默认设不了） |
-| [_add_heading()](file:///workspace/backend/app/services/exporter.py#L89-L94) | L89 | 一/二级标题，映射到 `Heading 1/2` 供目录域抓取 |
-| [_add_body()](file:///workspace/backend/app/services/exporter.py#L97-L125) | L97 | 正文渲染，去重章节标题，`【待补充】` 加粗标出 |
-| [count_pending_placeholders()](file:///workspace/backend/app/services/exporter.py#L128-L130) | L128 | 统计未填占位，交付前必须清零 |
+| [export_bid_document()](file:///workspace/backend/app/services/exporter.py#L37-L82) | L37 | 主入口：算导出计划 → 选模板 → 构建正文 → 交给 template 渲染 |
+| [build_body_document()](file:///workspace/backend/app/services/exporter.py#L85-L96) | L85 | 把章节渲染成独立正文文档（Heading 1/2 + 公文版式），可按 `included_ids` 裁剪 |
+| [_set_font()](file:///workspace/backend/app/services/exporter.py#L99-L110) | L99 | **通过 `w:rFonts` 的 `w:eastAsia` 设中文字体**（python-docx 默认设不了） |
+| [_add_heading()](file:///workspace/backend/app/services/exporter.py#L113-L118) | L113 | 一/二级标题，映射到 `Heading 1/2` 供目录域抓取 |
+| [_add_body()](file:///workspace/backend/app/services/exporter.py#L121-L149) | L121 | 正文渲染，去重章节标题，`【待补充】` 加粗标出 |
+| [count_pending_placeholders()](file:///workspace/backend/app/services/exporter.py#L152-L154) | L152 | 统计未填占位，交付前必须清零 |
+
+### 4.9b 导出计划 [export_plan.py](file:///workspace/backend/app/services/export_plan.py)
+
+决定「这次导出件里出现哪些章节」。判定依据是招标文件**全文词频**，不是抽取字段是否为空——
+抽取会漏字段（真实文件测试里预算、保证金、截止时间三个字段都漏过），拿字段当依据会删掉招标明确要求的章节。
+
+| 函数 | 行号 | 职责 |
+|------|------|------|
+| [FEATURES](file:///workspace/backend/app/services/export_plan.py#L35-L43) | L35 | 招标特征词表：保证金、业绩、售后、培训、样品演示、评分办法 |
+| [RULES](file:///workspace/backend/app/services/export_plan.py#L45-L52) | L45 | 章节标题正则 → 依赖哪个特征 → 省略时给人工看的理由 |
+| [build_plan()](file:///workspace/backend/app/services/export_plan.py#L68-L112) | L68 | 生成导出计划：逐章给 `included` 与 `reason` |
+| [_judge()](file:///workspace/backend/app/services/export_plan.py#L130-L151) | L130 | 单章判定：必备章 → 命中规则 → 已绑定要求 → 主题词频 |
+| [_keep_parents_of_included()](file:///workspace/backend/app/services/export_plan.py#L115-L127) | L115 | 父章被省但子章要输出时保留父章，避免孤儿小节 |
+
+三道护栏，缺一条就可能把该有的章节删掉：
+
+1. 只有标题命中规则、且该主题在招标全文一次都没出现，才隐藏；
+2. 章节已绑定星号项/评分点（`requirement_refs` 非空）一律保留；
+3. 必备章节（投标函、资格、报价、技术方案…）由 `MANDATORY` 白名单兜住，永不隐藏。
+   招标正文不足 `MIN_TEXT_CHARS`（3000 字）时整体放弃判定，全部输出。
+
+被省掉的章节仍留在项目里，只是不进本次导出件；`auto_filter=false` 可一键关闭。
 
 ### 4.10 导出模板 [template.py](file:///workspace/backend/app/services/template.py)
 
@@ -273,7 +296,7 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 | [TEMPLATE_VARIABLES](file:///workspace/backend/app/services/template.py#L43-L57) | L43 | 模板可用变量契约（也供前端提示） |
 | [ensure_default_template()](file:///workspace/backend/app/services/template.py#L67-L113) | L67 | 首次启动生成内置默认模板（含封面、目录域、锚点、页脚） |
 | [inspect_template()](file:///workspace/backend/app/services/template.py#L206-L231) | L206 | 扫描模板变量，返回已知/未知变量与是否含正文锚点；上传即校验 |
-| [build_context()](file:///workspace/backend/app/services/template.py#L263-L306) | L263 | 构造渲染上下文（标量变量 + `by_title` + `sections`） |
+| [build_context()](file:///workspace/backend/app/services/template.py#L266-L316) | L266 | 构造渲染上下文（标量变量 + `by_title` + `sections`），按 `included_ids` 只暴露本次输出的章节 |
 | [render()](file:///workspace/backend/app/services/template.py#L309-L337) | L309 | **两阶段渲染**：docxtpl 填变量 → python-docx 注入正文 |
 | [_inject_body()](file:///workspace/backend/app/services/template.py#L339-L356) | L339 | 在锚点段落处插入正文元素，然后删掉锚点 |
 | [_apply_linebreaks()](file:///workspace/backend/app/services/template.py#L233-L258) | L233 | 把 `w:t` 里的 `\n` 修补成 `<w:br/>`，否则多行变量在 Word 里不换行 |

@@ -22,6 +22,7 @@ from docx.shared import Pt
 from ..config import settings
 from ..models import BidProject
 from ..schemas import TenderExtraction
+from . import export_plan
 from . import template as template_service
 
 logger = logging.getLogger(__name__)
@@ -39,8 +40,14 @@ def export_bid_document(
     *,
     bidder_name: str = "",
     template_path: str | Path | None = None,
+    tender_text: str = "",
+    auto_filter: bool = True,
 ) -> Path:
-    """按模板生成 .docx 并返回文件路径。template_path 为空时用内置默认模板。"""
+    """按模板生成 .docx 并返回文件路径。template_path 为空时用内置默认模板。
+
+    auto_filter 打开时按招标特征裁剪章节（见 services/export_plan.py），
+    被省掉的章节仍留在项目里，只是不进本次导出件。
+    """
     if not project.sections:
         raise ValueError("标书还没有章节，无法导出")
 
@@ -48,22 +55,39 @@ def export_bid_document(
     if not chosen.exists():
         raise FileNotFoundError(f"模板文件不存在: {chosen}")
 
-    body_doc = build_body_document(project)
-    context = template_service.build_context(project, extraction, bidder_name)
+    plan = export_plan.build_plan(project, tender_text, enabled=auto_filter)
+    included = set(plan["included_ids"])
+    if plan["hidden"]:
+        logger.info(
+            "按招标特征省略 %s 个章节: %s",
+            len(plan["hidden"]),
+            "、".join(row["title"] for row in plan["hidden"]),
+        )
+
+    body_doc = build_body_document(project, included)
+    context = template_service.build_context(project, extraction, bidder_name, included)
 
     settings.export_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^\w\u4e00-\u9fa5-]+", "_", project.name)[:60] or "bid"
     target = settings.export_dir / f"{safe_name}_{uuid.uuid4().hex[:6]}.docx"
 
     template_service.render(chosen, target, context, body_doc)
-    logger.info("标书已导出: %s（模板 %s）", target, chosen.name)
+    logger.info(
+        "标书已导出: %s（模板 %s，%s/%s 章）",
+        target,
+        chosen.name,
+        len(included),
+        len(project.sections),
+    )
     return target
 
 
-def build_body_document(project: BidProject) -> Document:
+def build_body_document(project: BidProject, included_ids: set[int] | None = None) -> Document:
     """把章节渲染成独立正文文档，导出时整体注入模板的正文位置。"""
     doc = Document()
     for section in project.sections:
+        if included_ids is not None and section.id not in included_ids:
+            continue
         if not (section.title or "").strip() and not (section.content or "").strip():
             continue
         level = 1 if section.level <= 1 else 2

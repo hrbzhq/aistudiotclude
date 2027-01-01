@@ -100,6 +100,7 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 │   │       ├── history.py       章节版本历史与标书快照
 │   │       ├── auth.py          密码哈希 / JWT / 角色定义
 │   │       ├── exporter.py      正文渲染（标题层级 + 公文版式）
+│   │       ├── export_plan.py   按招标特征决定哪些章节进导出件
 │   │       └── template.py      导出模板：内置模板生成、上传校验、两阶段渲染
 │   ├── scripts/
 │   │   ├── mock_llm.py          Mock 模型服务（含视觉请求，联调用）
@@ -146,7 +147,8 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 | POST | `/api/sections/{id}/versions/{vid}/restore` | 回滚到指定版本 |
 | GET | `/api/projects/{id}/snapshots` | 标书整体快照列表 |
 | POST | `/api/projects/{id}/snapshots/{sid}/restore` | 从快照恢复整本标书 |
-| POST | `/api/projects/{id}/export` | 导出 Word（`template_id` 选模板） |
+| GET | `/api/projects/{id}/export-plan` | 导出计划：本次输出哪些章节、被省的为什么省 |
+| POST | `/api/projects/{id}/export` | 导出 Word（`template_id` 选模板，`auto_filter` 控制是否按招标筛选章节） |
 
 完整定义见 `/docs`（Swagger UI）。
 

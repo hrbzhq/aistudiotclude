@@ -167,6 +167,9 @@
               <label>导出模板</label>
               <select id="export-template"></select>
               <input id="bidder-name" type="text" placeholder="投标单位全称（用于封面）" />
+              <label class="export-filter" title="按招标文件全文判定：招标没提到的主题，对应章节不进导出件">
+                <input type="checkbox" id="auto-filter" checked />按招标筛选章节
+              </label>
               <button id="btn-snapshots">标书快照</button>
               <button id="btn-upload-template">上传企业模板</button>
               <input type="file" id="template-file" accept=".docx" hidden />

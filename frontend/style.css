@@ -270,6 +270,19 @@ button.export { background: #16a34a; border-color: #16a34a; color: #fff; }
 
 .template-hint.show { display: block; }
 
+.export-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.export-filter input { margin: 0; cursor: pointer; }
+
 /* ---------- 历史版本 ---------- */
 .history-panel {
   border: 1px solid var(--border);

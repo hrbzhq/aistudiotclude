@@ -418,6 +418,7 @@ async function openProject(id) {
       toast("还没有目录，请点击「生成目录」");
     }
     loadCompliance(id, false);
+    loadExportPlan();
   } catch (err) {
     toast(`打开项目失败：${err.message}`, true);
   }
@@ -498,6 +499,7 @@ $("#btn-outline").addEventListener("click", async (e) => {
       renderOutline();
       if (state.sections.length) selectSection(state.sections[0].id);
       toast(`目录已生成，共 ${state.sections.length} 个章节`);
+      loadExportPlan();
     } catch (err) {
       toast(`目录生成失败：${err.message}`, true);
     }
@@ -698,15 +700,46 @@ $("#template-file").addEventListener("change", async (e) => {
   }
 });
 
+/* ---------------- 导出计划（按招标特征筛选章节） ---------------- */
+async function loadExportPlan() {
+  if (!state.projectId) return;
+  const hint = $("#template-hint");
+  const autoFilter = $("#auto-filter").checked;
+  try {
+    const plan = await api(
+      `/api/projects/${state.projectId}/export-plan?auto_filter=${autoFilter}`,
+    );
+    const total = plan.sections.length;
+    const kept = plan.included_ids.length;
+    const lines = [`本次将输出 ${kept}/${total} 章。${plan.reason}`];
+    if (plan.hidden?.length) {
+      lines.push(`按招标特征省略：${plan.hidden.map((h) => h.title).join("、")}`);
+    }
+    hint.textContent = lines.join(" ");
+    hint.classList.add("show");
+    hint.classList.toggle("warn", Boolean(plan.hidden?.length));
+  } catch (err) {
+    hint.textContent = `读取导出计划失败：${err.message}`;
+    hint.classList.add("show");
+  }
+}
+
+$("#auto-filter").addEventListener("change", loadExportPlan);
+
 /* ---------------- 导出 ---------------- */
 $("#btn-export").addEventListener("click", async (e) => {
   if (!state.projectId) return;
   const templateId = $("#export-template").value || "0";
   const bidder = $("#bidder-name").value.trim();
+  const autoFilter = $("#auto-filter").checked;
 
   await withBusy(e.target, async () => {
     try {
-      const query = new URLSearchParams({ bidder_name: bidder, template_id: templateId });
+      const query = new URLSearchParams({
+        bidder_name: bidder,
+        template_id: templateId,
+        auto_filter: String(autoFilter),
+      });
       const resp = await fetch(
         `/api/projects/${state.projectId}/export?${query.toString()}`,
         { method: "POST" },
