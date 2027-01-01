@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 
 from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
@@ -119,34 +121,175 @@ def _add_heading(doc: Document, title: str, level: int) -> None:
 
 
 def _add_body(doc: Document, content: str, section_title: str) -> None:
+    """把章节正文写进文档：普通行按公文段落排，Markdown 表格转成真表格。
+
+    模型写「投标报价明细」「业绩一览表」这类章节时给的是 Markdown 表格，
+    逐行输出会变成一排竖线文本，表格信息（列与列的对应关系）就丢了。
+    这里认标准三件套（表头行 + 分隔行 + 数据行），其余含竖线的行照旧当正文。
+    """
     text = (content or "").strip()
     if not text:
         para = doc.add_paragraph()
         _set_font(para.add_run("【本章内容待生成】"), Pt(12))
         return
 
-    for raw_line in text.split("\n"):
-        line = raw_line.strip()
+    lines = text.split("\n")
+    index = 0
+    while index < len(lines):
+        line = lines[index].strip()
         if not line:
+            index += 1
             continue
+
+        if _is_table_start(lines, index):
+            block, index = _collect_table(lines, index)
+            _add_md_table(doc, block)
+            continue
+
         # 模型偶尔会重复章节标题，去掉避免重复
         if line.strip("# 　") == (section_title or "").strip():
+            index += 1
             continue
 
         para = doc.add_paragraph()
         para.paragraph_format.first_line_indent = Pt(24)
         para.paragraph_format.line_spacing = 1.5
         para.paragraph_format.space_after = Pt(6)
-
         # 待补充占位加粗标出，便于交付前统一扫查
-        cursor = 0
-        for match in PLACEHOLDER_PATTERN.finditer(line):
-            if match.start() > cursor:
-                _set_font(para.add_run(line[cursor : match.start()]), Pt(12))
-            _set_font(para.add_run(match.group(0)), Pt(12), bold=True)
-            cursor = match.end()
-        if cursor < len(line):
-            _set_font(para.add_run(line[cursor:]), Pt(12))
+        _add_runs(para, line, Pt(12))
+        index += 1
+
+
+def _add_runs(paragraph, text: str, size: Pt, *, bold: bool = False) -> None:
+    """写一段文字，其中的【待补充】片段自动加粗。"""
+    cursor = 0
+    for match in PLACEHOLDER_PATTERN.finditer(text):
+        if match.start() > cursor:
+            _set_font(paragraph.add_run(text[cursor : match.start()]), size, bold=bold)
+        _set_font(paragraph.add_run(match.group(0)), size, bold=True)
+        cursor = match.end()
+    if cursor < len(text):
+        _set_font(paragraph.add_run(text[cursor:]), size, bold=bold)
+
+
+# --------------------------------------------------------------------------
+# Markdown 表格 → Word 表格
+# --------------------------------------------------------------------------
+def _split_cells(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _is_table_row(line: str) -> bool:
+    return line.startswith("|") and line.count("|") >= 2
+
+
+def _is_table_sep(line: str) -> bool:
+    """分隔行：「| --- | :---: |」；没有它就不认表格，避免把竖线当表格线。"""
+    if "|" not in line or "-" not in line:
+        return False
+    cells = [cell.replace(" ", "") for cell in _split_cells(line)]
+    return bool(cells) and all(re.fullmatch(r":?-{1,}:?", cell) for cell in cells)
+
+
+def _is_table_start(lines: list[str], index: int) -> bool:
+    if index + 1 >= len(lines):
+        return False
+    return _is_table_row(lines[index].strip()) and _is_table_sep(lines[index + 1].strip())
+
+
+def _collect_table(lines: list[str], start: int) -> tuple[list[str], int]:
+    block: list[str] = []
+    index = start
+    while index < len(lines) and _is_table_row(lines[index].strip()):
+        block.append(lines[index].strip())
+        index += 1
+    return block, index
+
+
+def _cell_align(spec: str):
+    spec = spec.strip()
+    left, right = spec.startswith(":"), spec.endswith(":")
+    if left and right:
+        return WD_ALIGN_PARAGRAPH.CENTER
+    if right:
+        return WD_ALIGN_PARAGRAPH.RIGHT
+    return WD_ALIGN_PARAGRAPH.LEFT
+
+
+def _set_table_borders(table) -> None:
+    """自己画框线，不依赖模板里有没有 Table Grid 样式。
+
+    正文元素是直接搬进企业模板的，body 文档里的表格样式名到了主文档不一定存在，
+    样式引用会静默失效、表格变成无框线的裸格子。
+    """
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        element = OxmlElement(f"w:{edge}")
+        element.set(qn("w:val"), "single")
+        element.set(qn("w:sz"), "4")
+        element.set(qn("w:space"), "0")
+        element.set(qn("w:color"), "000000")
+        borders.append(element)
+    table._tbl.tblPr.insert_element_before(
+        borders,
+        "w:shd",
+        "w:tblLayout",
+        "w:tblCellMar",
+        "w:tblLook",
+        "w:tblCaption",
+        "w:tblDescription",
+    )
+
+
+def _fill_cell(cell, text: str, *, bold: bool, align) -> None:
+    para = cell.paragraphs[0]
+    para.alignment = align
+    fmt = para.paragraph_format
+    fmt.first_line_indent = Pt(0)
+    fmt.space_before = Pt(0)
+    fmt.space_after = Pt(0)
+    fmt.line_spacing = 1.0
+    _add_runs(para, text, Pt(10.5), bold=bold)
+
+
+def _add_md_table(doc: Document, block: list[str]) -> None:
+    header = _split_cells(block[0])
+    aligns = [_cell_align(spec) for spec in _split_cells(block[1])]
+    rows = [_split_cells(line) for line in block[2:]]
+    cols = max([len(header), *(len(row) for row in rows)])
+
+    table = doc.add_table(rows=1 + len(rows), cols=cols)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _set_table_borders(table)
+
+    # 长表格跨页时表头要重复，否则第二页的列对不上
+    header_row = table.rows[0]
+    header_row._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+
+    for col in range(cols):
+        _fill_cell(
+            table.cell(0, col),
+            header[col] if col < len(header) else "",
+            bold=True,
+            align=WD_ALIGN_PARAGRAPH.CENTER,
+        )
+    for row_index, row in enumerate(rows, start=1):
+        for col in range(cols):
+            _fill_cell(
+                table.cell(row_index, col),
+                row[col] if col < len(row) else "",
+                bold=False,
+                align=aligns[col] if col < len(aligns) else WD_ALIGN_PARAGRAPH.LEFT,
+            )
+
+    # 表格紧贴下一段会很挤，留一个空段落收口
+    spacer = doc.add_paragraph()
+    spacer.paragraph_format.space_after = Pt(6)
 
 
 def count_pending_placeholders(project: BidProject) -> int:

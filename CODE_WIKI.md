@@ -279,8 +279,11 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 | [build_body_document()](file:///workspace/backend/app/services/exporter.py#L85-L96) | L85 | 把章节渲染成独立正文文档（Heading 1/2 + 公文版式），可按 `included_ids` 裁剪 |
 | [_set_font()](file:///workspace/backend/app/services/exporter.py#L99-L110) | L99 | **通过 `w:rFonts` 的 `w:eastAsia` 设中文字体**（python-docx 默认设不了） |
 | [_add_heading()](file:///workspace/backend/app/services/exporter.py#L113-L118) | L113 | 一/二级标题，映射到 `Heading 1/2` 供目录域抓取 |
-| [_add_body()](file:///workspace/backend/app/services/exporter.py#L121-L149) | L121 | 正文渲染，去重章节标题，`【待补充】` 加粗标出 |
-| [count_pending_placeholders()](file:///workspace/backend/app/services/exporter.py#L152-L154) | L152 | 统计未填占位，交付前必须清零 |
+| [_add_body()](file:///workspace/backend/app/services/exporter.py#L123-L159) | L123 | 正文渲染：去重章节标题，`【待补充】` 加粗；遇到 Markdown 表格块转真表格 |
+| [_add_runs()](file:///workspace/backend/app/services/exporter.py#L163-L173) | L163 | 段落/单元格共用的写文字方法，占位片段自动加粗 |
+| [_add_md_table()](file:///workspace/backend/app/services/exporter.py#L260-L291) | L260 | **Markdown 表格 → Word 表格**：认「表头 + 分隔行 + 数据行」，表头加粗居中、跨页重复，列对齐按 `:---:` 标记 |
+| [_set_table_borders()](file:///workspace/backend/app/services/exporter.py#L224-L246) | L224 | 手写 `w:tblBorders`，不依赖模板里是否有 Table Grid 样式（正文元素是整段搬进企业模板的，样式名到主文档会失效） |
+| [count_pending_placeholders()](file:///workspace/backend/app/services/exporter.py#L295-L297) | L295 | 统计未填占位，交付前必须清零 |
 
 ### 4.9b 导出计划 [export_plan.py](file:///workspace/backend/app/services/export_plan.py)
 

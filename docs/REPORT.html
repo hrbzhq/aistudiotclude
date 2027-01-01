@@ -373,6 +373,15 @@
       <td>已落地</td>
     </tr>
     <tr>
+      <td><span class="pri p0">P0</span></td>
+      <td>导出表格渲染 <span class="badge b-ok">已完成</span></td>
+      <td>模型写「投标报价明细」「业绩一览表」给的是 Markdown 表格，原来逐行成段，Word 里变成一串竖线文本，
+          列与列的对应关系全丢。现在识别「表头 + 分隔行 + 数据行」转成真表格：表头加粗居中、跨页重复、
+          按 <code>:---:</code> 控制列对齐、单元格内占位仍加粗。框线是手写 <code>w:tblBorders</code>，
+          不依赖模板里有没有 Table Grid 样式</td>
+      <td>已落地</td>
+    </tr>
+    <tr>
       <td><span class="pri p1">P1</span></td>
       <td>多标段 / 多包支持</td>
       <td>真实项目常拆 6 个包、每包独立限价与养护面积，当前 budget 是单值、目录不按包拆分，分包投标无法直接使用</td>
