@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from copy import deepcopy
 from datetime import date
 from pathlib import Path
 
@@ -37,6 +38,10 @@ logger = logging.getLogger(__name__)
 
 # 正文注入锚点。必须是正常文本，且几乎不可能出现在真实文档里
 BODY_MARKER = "__BID_BODY_ANCHOR__"
+
+# 列数达到这个值就把表格单独放进横向页：纵向 A4 正文区放 7 列以上，
+# 字号必然要缩到看不清，或者每格换行换成一堆碎字
+WIDE_TABLE_COLS = 7
 
 BODY_FONT_CN = "宋体"
 HEADING_FONT_CN = "黑体"
@@ -369,49 +374,163 @@ def _inject_body(doc: Document, body_doc: Document) -> bool:
 
 
 def _fit_injected_tables(doc: Document, injected: list) -> int:
-    """把注入进来的表格宽度对齐主文档的可用宽度，返回调整过的表格数。"""
-    section = doc.sections[0]
-    usable = int((section.page_width - section.left_margin - section.right_margin) / 635)
+    """注入正文后统一收拾表格版面：列数多的转横向节，宽度对齐所在节的正文区。"""
+    tables = [
+        tbl
+        for element in injected
+        if element.tag == qn("w:tbl")
+        for tbl in element.iter(qn("w:tbl"))
+    ]
+    if not tables:
+        return 0
+
+    base = doc.sections[-1]._sectPr
+    portrait_width = _section_width(base)
+    landscape_width = _landscape_width(base)
 
     changed = 0
-    for element in injected:
-        if element.tag != qn("w:tbl"):
-            continue
-        for tbl in element.iter(qn("w:tbl")):
-            grid = tbl.find(qn("w:tblGrid"))
-            if grid is None:
-                continue
-            cols = grid.findall(qn("w:gridCol"))
-            widths = [int(col.get(qn("w:w")) or 0) for col in cols]
-            total = sum(widths)
-            if not cols or total <= 0:
-                continue
-            if abs(total - usable) <= 20:  # 单位 twips，误差 20 约 0.035cm，不值得动
-                continue
-
-            scale = usable / total
-            new_widths = [max(1, int(width * scale)) for width in widths]
-            new_widths[-1] += usable - sum(new_widths)
-            for col, width in zip(cols, new_widths):
-                col.set(qn("w:w"), str(width))
-            for tr in tbl.findall(qn("w:tr")):
-                for tc, width in zip(tr.findall(qn("w:tc")), new_widths):
-                    tc_pr = tc.find(qn("w:tcPr"))
-                    if tc_pr is None:
-                        tc_pr = OxmlElement("w:tcPr")
-                        tc.insert(0, tc_pr)
-                    tc_w = tc_pr.find(qn("w:tcW"))
-                    if tc_w is None:
-                        tc_w = OxmlElement("w:tcW")
-                        tc_pr.insert(0, tc_w)
-                    tc_w.set(qn("w:type"), "dxa")
-                    tc_w.set(qn("w:w"), str(width))
-            tbl_w = tbl.tblPr.find(qn("w:tblW")) if tbl.tblPr is not None else None
-            if tbl_w is not None:
-                tbl_w.set(qn("w:type"), "dxa")
-                tbl_w.set(qn("w:w"), str(usable))
+    for tbl in tables:
+        usable = portrait_width
+        if _table_cols(tbl) >= WIDE_TABLE_COLS:
+            _wrap_landscape(base, tbl)
+            usable = landscape_width
+        if _fit_table_width(tbl, usable):
             changed += 1
     return changed
+
+
+def _table_cols(tbl) -> int:
+    grid = tbl.find(qn("w:tblGrid"))
+    return len(grid.findall(qn("w:gridCol"))) if grid is not None else 0
+
+
+def _section_width(sect_pr) -> int:
+    """当前节正文区宽度（twips）。"""
+    pg_sz = sect_pr.find(qn("w:pgSz"))
+    if pg_sz is None:
+        return 0
+    width = int(pg_sz.get(qn("w:w")) or 0)
+    pg_mar = sect_pr.find(qn("w:pgMar"))
+    if pg_mar is not None:
+        width -= int(pg_mar.get(qn("w:left")) or 0)
+        width -= int(pg_mar.get(qn("w:right")) or 0)
+    return width
+
+
+def _landscape_width(sect_pr) -> int:
+    """页面横过来以后的正文区宽度：页高减去上下边距。"""
+    pg_sz = sect_pr.find(qn("w:pgSz"))
+    if pg_sz is None:
+        return 0
+    height = int(pg_sz.get(qn("w:h")) or 0)
+    pg_mar = sect_pr.find(qn("w:pgMar"))
+    if pg_mar is not None:
+        height -= int(pg_mar.get(qn("w:top")) or 0)
+        height -= int(pg_mar.get(qn("w:bottom")) or 0)
+    return height
+
+
+def _wrap_landscape(base_sect_pr, tbl) -> None:
+    """在表格前后各插一个分节段落，让这张表独占横向版面。
+
+    Word 的规则是「带 sectPr 的段落是该节的最后一个段落」：
+    前一个段落挂纵向设置，收掉前面的纵向节；后一个段落挂横向设置，收掉表格所在的节。
+    再往后的正文由模板自己的节设置接管（纵向），所以不必补第三个分节符。
+    """
+    head = OxmlElement("w:p")
+    head_pPr = OxmlElement("w:pPr")
+    _shrink_break_paragraph(head_pPr)
+    head_pPr.append(deepcopy(base_sect_pr))
+    head.append(head_pPr)
+    tbl.addprevious(head)
+
+    tail = OxmlElement("w:p")
+    tail_pPr = OxmlElement("w:pPr")
+    _shrink_break_paragraph(tail_pPr)
+    landscape = deepcopy(base_sect_pr)
+    _rotate_section(landscape)
+    tail_pPr.append(landscape)
+    tail.append(tail_pPr)
+    tbl.addnext(tail)
+
+
+def _shrink_break_paragraph(pPr) -> None:
+    """分节符段落在纸面上是一条空行，压到最小，别多出半页留白。"""
+    spacing = OxmlElement("w:spacing")
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:after"), "0")
+    spacing.set(qn("w:line"), "20")
+    spacing.set(qn("w:lineRule"), "exact")
+    pPr.append(spacing)
+
+    rPr = OxmlElement("w:rPr")
+    size = OxmlElement("w:sz")
+    size.set(qn("w:val"), "2")
+    rPr.append(size)
+    pPr.append(rPr)
+
+
+def _rotate_section(sect_pr) -> None:
+    """页宽页高互换、左右与上下边距互换，得到横向节。"""
+    pg_sz = sect_pr.find(qn("w:pgSz"))
+    if pg_sz is None:
+        return
+    width = int(pg_sz.get(qn("w:w")) or 0)
+    height = int(pg_sz.get(qn("w:h")) or 0)
+    pg_sz.set(qn("w:w"), str(height))
+    pg_sz.set(qn("w:h"), str(width))
+    pg_sz.set(qn("w:orient"), "landscape")
+
+    pg_mar = sect_pr.find(qn("w:pgMar"))
+    if pg_mar is None:
+        return
+    top = pg_mar.get(qn("w:top"))
+    bottom = pg_mar.get(qn("w:bottom"))
+    left = pg_mar.get(qn("w:left"))
+    right = pg_mar.get(qn("w:right"))
+    pg_mar.set(qn("w:top"), left)
+    pg_mar.set(qn("w:bottom"), right)
+    pg_mar.set(qn("w:left"), top)
+    pg_mar.set(qn("w:right"), bottom)
+
+
+def _fit_table_width(tbl, usable: int) -> bool:
+    """按目标宽度等比缩放列宽，返回是否改动。"""
+    grid = tbl.find(qn("w:tblGrid"))
+    if grid is None or usable <= 0:
+        return False
+    cols = grid.findall(qn("w:gridCol"))
+    widths = [int(col.get(qn("w:w")) or 0) for col in cols]
+    total = sum(widths)
+    if not cols or total <= 0:
+        return False
+    if abs(total - usable) <= 20:  # 单位 twips，约 0.035cm，不值得动
+        return False
+
+    scale = usable / total
+    new_widths = [max(1, int(width * scale)) for width in widths]
+    new_widths[-1] += usable - sum(new_widths)
+    for col, width in zip(cols, new_widths):
+        col.set(qn("w:w"), str(width))
+    for tr in tbl.findall(qn("w:tr")):
+        for tc, width in zip(tr.findall(qn("w:tc")), new_widths):
+            tc_pr = tc.find(qn("w:tcPr"))
+            if tc_pr is None:
+                tc_pr = OxmlElement("w:tcPr")
+                tc.insert(0, tc_pr)
+            tc_w = tc_pr.find(qn("w:tcW"))
+            if tc_w is None:
+                tc_w = OxmlElement("w:tcW")
+                tc_pr.insert(0, tc_w)
+            tc_w.set(qn("w:type"), "dxa")
+            tc_w.set(qn("w:w"), str(width))
+
+    tbl_pr = tbl.find(qn("w:tblPr"))
+    tbl_w = tbl_pr.find(qn("w:tblW")) if tbl_pr is not None else None
+    if tbl_w is not None:
+        tbl_w.set(qn("w:type"), "dxa")
+        tbl_w.set(qn("w:w"), str(usable))
+    return True
 
 
 def _find_anchor(doc: Document):
