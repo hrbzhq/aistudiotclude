@@ -132,7 +132,148 @@ def _scan_identifiers(text: str) -> dict[str, list[str]]:
     return {f"{key}_candidates": values[:10] for key, values in buckets.items()}
 
 
-def prescan(text: str, limit: int = 80) -> dict[str, list[str]]:
+# 评分表表头识别：评分办法一章通常是「评分因素 | 分值 | 评分标准」三列表格
+_SCORE_ITEM_COLS = ("评分因素", "评分项", "评审因素", "评审项目", "评标因素", "评分内容")
+_SCORE_SCORE_COLS = ("分值", "标准分", "满分", "分数", "权重")
+_SCORE_CRIT_COLS = ("评分标准", "评审标准", "评分细则", "评审细则", "评分办法")
+
+# 投标文件格式章节：抓「一、投标函」这类条目，作为应提交材料清单
+_DOC_SECTION = re.compile(r"投标文件格式|响应文件格式|投标文件的组成|投标文件组成|响应文件组成")
+_DOC_ITEM = re.compile(
+    r"^(?:[一二三四五六七八九十]{1,3}[、.．]"
+    r"|\d{1,2}[、．)](?!\d)"
+    r"|[（(][一二三四五六七八九十]{1,3}[）)])\s*([^\n|]{2,40})$"
+)
+# 评分表没有独立「分值」列时，分值写在评分标准里：「满分 10 分」「得 5 分」
+_SCORE_NUM = re.compile(r"(\d+(?:\.\d+)?)\s*分")
+# 材料清单条目应以这些词结尾（投标函 / 开标一览表 / 资格证明 / 承诺书…）
+_DOC_TAILS = (
+    "函", "表", "书", "证明", "文件", "方案", "清单", "报告",
+    "声明", "承诺", "格式", "说明", "授权", "复印件", "材料",
+)
+
+
+def _split_table(block: list[str]) -> list[list[str]]:
+    return [[cell.strip() for cell in row.strip().strip("|").split("|")] for row in block]
+
+
+def _is_separator_row(cells: list[str]) -> bool:
+    filled = [c for c in cells if c]
+    return bool(filled) and all(re.fullmatch(r":?[-—]{3,}:?", c) for c in filled)
+
+
+def _parse_score_block(block: list[str]) -> list[dict[str, object]]:
+    """从一张表格里解析评分项：找到带「分值」列的表头，再逐行取项名与分值。"""
+    rows = _split_table(block)
+    header_index = -1
+    cols: dict[str, int] = {}
+    for index, cells in enumerate(rows):
+        if _is_separator_row(cells):
+            continue
+        found: dict[str, int] = {}
+        for col, text in enumerate(cells):
+            if any(key in text for key in _SCORE_ITEM_COLS) and "item" not in found:
+                found["item"] = col
+            if any(key in text for key in _SCORE_SCORE_COLS) and "score" not in found:
+                found["score"] = col
+            if any(key in text for key in _SCORE_CRIT_COLS) and "criteria" not in found:
+                found["criteria"] = col
+        # 有的评分表只有「评分因素 | 评分项 | 评分标准」，分值写在标准文字里，也要认
+        has_keyword = any(
+            any(key in text for key in _SCORE_ITEM_COLS + _SCORE_SCORE_COLS + _SCORE_CRIT_COLS)
+            for text in cells
+        )
+        if has_keyword and ("item" in found or "criteria" in found):
+            header_index, cols = index, found
+            break
+    if header_index < 0:
+        return []
+
+    def cell(cells: list[str], key: str) -> str:
+        index = cols.get(key)
+        return cells[index].strip() if index is not None and index < len(cells) else ""
+
+    items: list[dict[str, object]] = []
+    for cells in rows[header_index + 1 :]:
+        if _is_separator_row(cells):
+            continue
+        criteria = cell(cells, "criteria")
+        item = cell(cells, "item")
+        if len(item) < 2:
+            # 评分因素列常被合并留空，项名取评分标准开头那段短语
+            item = re.split(r"[（(，,。；;]", criteria)[0].strip()
+        if len(item) < 2:
+            continue
+        score = _as_float(re.sub(r"[^0-9.]", "", cell(cells, "score")))
+        if not score:
+            found_num = _SCORE_NUM.search(criteria)
+            score = float(found_num.group(1)) if found_num else 0.0
+        items.append(
+            {
+                "item": item[:80],
+                "max_score": score,
+                "criteria": criteria[:400],
+                "category": "",
+            }
+        )
+    return items
+
+
+def _scan_scoring_tables(text: str) -> list[dict[str, object]]:
+    """整份文件里所有「带分值列的表格」逐张解析成评分项。"""
+    lines = text.split("\n")
+    out: list[dict[str, object]] = []
+    index = 0
+    while index < len(lines):
+        if not lines[index].strip().startswith("|"):
+            index += 1
+            continue
+        block: list[str] = []
+        while index < len(lines) and lines[index].strip().startswith("|"):
+            block.append(lines[index].strip())
+            index += 1
+        out.extend(_parse_score_block(block))
+    return out[:80]
+
+
+def _scan_document_list(text: str) -> list[str]:
+    """「投标文件格式」章节下的条目列表，就是这家招标方要求装订的材料清单。
+
+    章节名在目录和正文里各出现一次，目录那条带点线（「第七章 投标文件格式.....61」），
+    所以从后往前找第一条不带点线的；条目采集到下一个「第 X 章」为止。
+    """
+    lines = [line.strip() for line in text.split("\n")]
+    headings = [
+        index
+        for index, line in enumerate(lines)
+        if len(line) < 40
+        and _DOC_SECTION.search(line)
+        and "...." not in line
+        and "……" not in line
+    ]
+
+    for start in reversed(headings):
+        items: list[str] = []
+        for line in lines[start + 1 : start + 800]:
+            if re.match(r"^第[一二三四五六七八九十]+章", line):
+                break
+            match = _DOC_ITEM.match(line)
+            if not match:
+                continue
+            value = match.group(1).strip(" .、．")
+            # 只收"格式名称"类条目：以函/表/书/证明等结尾，或本身带"格式"二字
+            if not (value.endswith(_DOC_TAILS) or "格式" in value):
+                continue
+            if 2 <= len(value) <= 40 and value not in items:
+                items.append(value)
+            if len(items) >= 40:
+                break
+        if items:
+            return items
+    return []
+
+
+def prescan(text: str, limit: int = 80) -> dict[str, list]:
     """规则预扫描，返回候选清单供 prompt 参考与字段兜底。"""
     stars = _dedup([m.group(0).strip() for m in STAR_PATTERN.finditer(text)])[:limit]
     deadlines = _dedup([m.group(0).strip() for m in DEADLINE_PATTERN.finditer(text)])[:10]
@@ -143,6 +284,8 @@ def prescan(text: str, limit: int = 80) -> dict[str, list[str]]:
         "deadline_candidates": deadlines,
         "bond_candidates": bonds,
         "budget_candidates": budgets,
+        "scoring_candidates": _scan_scoring_tables(text),
+        "document_candidates": _scan_document_list(text),
         **_scan_identifiers(text),
     }
 
@@ -169,7 +312,15 @@ _SYSTEM = """你是一名从业 15 年的招投标专家，擅长逐条拆解招
 4. 项目名称、项目编号、招标人、代理机构只取封面或磋商须知前附表中该字段对应的值。
    不得把表格其它单元格、相邻字段或正文句子拼进来——常见错误是把「封套上应载明的信息」
    整格当成项目名称，结果带出「…于某时之前不得启封」这类句子。
-5. 只输出 JSON，不要任何解释文字，不要 Markdown 代码块。"""
+5. star_requirements 只收两类：带 ★/▲ 标记的条款，或明确写出「投标无效 / 否决投标 / 废标 /
+   不满足即淘汰」的条款。普通技术参数、评分标准、资格门槛不要放进这里
+   （资格放 qualifications，评分放 scoring_items），否则废标清单会长到没人看。
+6. scoring_items 必须来自评分办法章节的评分表：一行一个评分项，
+   item 填评分因素名称，max_score 填该行分值（纯数字），criteria 填评分标准原文。
+   评分表通常是「评分因素 | 分值 | 评分标准」三列表格，逐行读完，不要只取前几行。
+7. required_documents 收「投标文件格式」章节里列出的材料条目（如 投标函、开标一览表、
+   法定代表人身份证明），一条一项，保留原文名称。
+8. 只输出 JSON，不要任何解释文字，不要 Markdown 代码块。"""
 
 
 _WINDOW_PROMPT = """下面是招标文件的一个片段（第 {idx}/{total} 段）。
@@ -193,12 +344,15 @@ _WINDOW_PROMPT = """下面是招标文件的一个片段（第 {idx}/{total} 段
 """
 
 
-def _build_hint(prescan_result: dict[str, list[str]]) -> str:
+def _build_hint(prescan_result: dict[str, list]) -> str:
     """把预扫描结果拼成提示块。
 
     星号项之外，时间节点 / 保证金 / 预算的候选也一并给出：
     这三项是前附表里的固定字段，模型分窗阅读时经常只读到引用句
     （「见磋商须知前附表」）而拿不到真实数值，导致导出标书封面与报价页留空。
+
+    评分项与材料清单同理：它们藏在第四章评分表、第七章格式目录这两张长表格里，
+    分窗阅读时最容易被整块跳过，所以解析好之后直接喂给模型。
     """
     blocks: list[str] = []
 
@@ -220,6 +374,25 @@ def _build_hint(prescan_result: dict[str, list[str]]) -> str:
         blocks.append(
             f"以下是规则预扫描出的{label}候选，请据此填写 {fields}"
             f"（仍需以片段原文为准，片段中若无数值请留空）：\n{sample}"
+        )
+
+    scoring = prescan_result.get("scoring_candidates") or []
+    if scoring:
+        sample = "\n".join(
+            f"- {item['item']}｜{item['max_score']:g} 分｜{str(item['criteria'])[:50]}"
+            for item in scoring[:30]
+        )
+        blocks.append(
+            "以下是规则从评分表格中解析出的候选评分项，请核对后写入 scoring_items"
+            f"（item / max_score / criteria 三个字段都要填）：\n{sample}"
+        )
+
+    documents = prescan_result.get("document_candidates") or []
+    if documents:
+        sample = "\n".join(f"- {d}" for d in documents[:30])
+        blocks.append(
+            "以下是「投标文件格式」章节下的条目，即采购方要求提交的材料清单，"
+            f"请写入 required_documents：\n{sample}"
         )
     return ("\n".join(blocks) + "\n") if blocks else ""
 
@@ -275,13 +448,14 @@ def _merge(partials: list[dict], prescan_result: dict[str, list[str]]) -> Tender
     _fill_scalars_from_prescan(merged, prescan_result)
 
     # ---- 星号项 ----
+    # 宁可多提示人工复核，不可漏；但"多"要有上限，否则清单长到没人看
     seen_star: set[str] = set()
     for part in partials:
         for raw in _as_list(part.get("star_requirements")):
             content = _text_of(raw, "content")
-            if not content:
+            if not _keep_star(content):
                 continue
-            key = re.sub(r"\s+", "", content)
+            key = re.sub(r"\s+", "", content)[:40]
             if key in seen_star:
                 continue
             seen_star.add(key)
@@ -296,12 +470,14 @@ def _merge(partials: list[dict], prescan_result: dict[str, list[str]]) -> Tender
 
     # 规则预扫描的候选若模型漏掉，作为兜底补进来（宁可多提示人工复核，不可漏）
     for candidate in prescan_result.get("star_candidates", []):
-        if len(merged.star_requirements) >= 120:
+        if len(merged.star_requirements) >= STAR_LIMIT:
             break
-        key = re.sub(r"\s+", "", candidate)
-        if any(key in re.sub(r"\s+", "", s["content"]) or re.sub(r"\s+", "", s["content"]) in key
-               for s in merged.star_requirements):
+        if not _keep_star(candidate):
             continue
+        key = re.sub(r"\s+", "", candidate)[:40]
+        if key in seen_star:
+            continue
+        seen_star.add(key)
         merged.star_requirements.append(
             {
                 "id": f"S{len(merged.star_requirements) + 1}",
@@ -310,6 +486,7 @@ def _merge(partials: list[dict], prescan_result: dict[str, list[str]]) -> Tender
                 "is_star": True,
             }
         )
+    merged.star_requirements = merged.star_requirements[:STAR_LIMIT]
 
     # ---- 资质 ----
     seen_q: set[str] = set()
@@ -347,6 +524,23 @@ def _merge(partials: list[dict], prescan_result: dict[str, list[str]]) -> Tender
                 }
             )
 
+    # 评分表是长表格，分窗时最容易被整块跳过：模型没抽到就用表格解析结果兜底
+    if not merged.scoring_items:
+        for candidate in prescan_result.get("scoring_candidates") or []:
+            item = str(candidate.get("item") or "").strip()
+            if not item or item in seen_p:
+                continue
+            seen_p.add(item)
+            merged.scoring_items.append(
+                {
+                    "id": f"P{len(merged.scoring_items) + 1}",
+                    "category": str(candidate.get("category") or ""),
+                    "item": item,
+                    "max_score": _as_float(candidate.get("max_score")),
+                    "criteria": str(candidate.get("criteria") or ""),
+                }
+            )
+
     # ---- 字符串数组字段 ----
     for field in (
         "format_requirements",
@@ -364,7 +558,27 @@ def _merge(partials: list[dict], prescan_result: dict[str, list[str]]) -> Tender
                 seen.add(value)
                 bucket.append(value)
 
+    # 材料清单：第七章格式目录若模型没读出来，用章节条目兜底
+    if not merged.required_documents:
+        merged.required_documents = list(prescan_result.get("document_candidates") or [])[:40]
+
     return TenderExtraction.model_validate(merged.model_dump())
+
+
+STAR_LIMIT = 60
+# 说明型/元信息句：它们描述"哪些条款是实质性要求"，本身不是实质性要求
+_STAR_NOISE = re.compile(
+    r"本文件中标识|均为实质性要求|标注.{0,4}的条款|请投标人注意|"
+    r"投标人应认真阅读招标文件的全部内容|实质性要求和条件，投标人不得"
+)
+
+
+def _keep_star(content: str) -> bool:
+    """星号项过滤：太短的是标题残片，说明型句子不是条款本身。"""
+    text = re.sub(r"\s+", "", content or "")
+    if len(text) < 12:
+        return False
+    return not _STAR_NOISE.search(text)
 
 
 def _as_list(value: object) -> list:
