@@ -101,7 +101,8 @@ def _scan_identifiers(text: str) -> dict[str, list[str]]:
         if value and value not in buckets[target]:
             buckets[target].append(value)
 
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    for line_no, line in enumerate(lines):
         if "|" in line:
             # 表格行：去掉单元格内的字间空格后按字段名精确匹配
             cells = [re.sub(r"\s+", "", cell) for cell in line.split("|")]
@@ -118,6 +119,16 @@ def _scan_identifiers(text: str) -> dict[str, list[str]]:
             match = re.search(re.escape(label) + r"[:：]\s*([^\s，。；|]{1,80})", flat)
             if match:
                 add(target, match.group(1))
+
+        # 标签与值分两行：「1.采购人信息」下一行才是「名  称：北京市东城区绿化一队」
+        if "采购人信息" in flat or "代理机构信息" in flat:
+            target = "agency" if "代理" in flat else "tenderer"
+            for follow in lines[line_no + 1 : line_no + 4]:
+                follow_flat = re.sub(r"[ \t　]", "", follow)
+                named = re.match(r"^(?:名称|单位名称)[:：](.{2,60})$", follow_flat)
+                if named:
+                    add(target, named.group(1))
+                    break
 
     for match in _PROSE_NAME.finditer(text):
         value = _LEAD_WORDS.sub("", match.group(1))
@@ -633,7 +644,7 @@ def _as_float(value: object) -> float:
 _AMOUNT_RE = re.compile(r"([0-9][0-9,]*(?:\.[0-9]+)?\s*(?:万元|元))")
 # 完整时间：「2026 年 6 月 30 日 15 时 00 分」「2026年6月30日15:00」
 _DATETIME_RE = re.compile(
-    r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2})\s*[:：时]\s*(\d{1,2})\s*分?"
+    r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{1,2})\s*[:：时点]\s*(\d{1,2})\s*分?"
 )
 # 只有日期：「2026 年 6 月 30 日」
 _DATE_RE = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
