@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -138,7 +140,7 @@ def update_section(
         section.word_count = len(payload.content)
         section.status = "ready" if payload.content.strip() else "empty"
         # 手工粘贴的内容同样要过事实核对，否则人工补的编造反而绕过了防线
-        factcheck.apply(db, section)
+        factcheck.reevaluate(db, section)
 
     db.commit()
     if changed:
@@ -191,7 +193,7 @@ def generate_section(
     section.status = "ready"
     section.error = ""
     # 生成完立刻核对：素材里没有的金额/编号/日期一律换成待补充
-    factcheck.apply(db, section)
+    factcheck.reevaluate(db, section)
     db.commit()
     # 生成会覆盖原内容，先存一版再返回，保证「新的不如旧的」时能退回
     history.snapshot_section(
@@ -223,7 +225,7 @@ def rewrite_section(
     section.content = content
     section.word_count = len(content)
     section.status = "ready"
-    factcheck.apply(db, section)
+    factcheck.reevaluate(db, section)
     db.commit()
     history.snapshot_section(db, section, source="rewrite", instruction=payload.instruction)
     db.refresh(section)
@@ -306,15 +308,18 @@ def export_project(
     # 带编造事实的标书不许出门：先把无出处的事实处理掉，或显式确认
     if settings.fact_block_export and not force:
         blocked = factcheck.unhandled(project)
-        if blocked:
+        pending = factcheck.pending_placeholders(project)
+        if blocked or pending:
+            total_placeholder = sum(item["count"] for item in pending)
             raise HTTPException(
                 409,
                 detail={
                     "message": (
-                        f"有 {len(blocked)} 处问题未处理（素材中无出处的事实或报价算术不一致），"
-                        "已阻止导出。请核对后改写，或确认无误后带 force=true 重新导出。"
+                        f"有 {len(blocked)} 处问题未处理、{total_placeholder} 处【待补充】占位未填写，"
+                        "已阻止导出。请核对补全后重新导出；确认无误可带 force=true 强制导出。"
                     ),
                     "findings": blocked[:20],
+                    "placeholders": pending[:20],
                 },
             )
 
@@ -370,6 +375,21 @@ def pending_placeholders(project_id: int, db: Session = Depends(get_db)) -> dict
     if project is None:
         raise HTTPException(404, "项目不存在")
     return {"count": exporter.count_pending_placeholders(project)}
+
+
+@router.post("/projects/{project_id}/fact-check/reevaluate", summary="重新核对事实（补录素材后可解锁占位）")
+def reevaluate_fact_check(project_id: int, db: Session = Depends(get_db)) -> dict:
+    """把正文里已遮罩的占位还原成原值，再按当前知识库重判一次。
+
+    素材是事后补录的，而事实在生成那一刻就已判定，所以需要这个入口：
+    把业绩、资质材料录进知识库以后点一次，本来无出处被遮罩的数据只要现在有出处
+    就会自动解锁；仍然无出处的继续保留占位。
+    """
+    project = db.get(BidProject, project_id)
+    if project is None:
+        raise HTTPException(404, "项目不存在")
+    result = factcheck.apply_project(db, project)
+    return {"ok": True, **result}
 
 
 @router.get("/projects/{project_id}/fact-check", summary="事实核对结果")

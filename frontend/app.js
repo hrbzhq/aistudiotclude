@@ -469,7 +469,27 @@ function renderSectionFacts(section) {
     }
     return `${esc(f.type)}「${esc(f.value)}」（素材中无出处，已替换为待补充）`;
   }).join("；")}
-    <span class="fact-hint">请核对原件后手工改写，或先把证明材料补进知识库再重新生成。存在未处理问题时导出会被拦截。</span>`;
+    <button id="btn-recheck-facts" title="把占位还原成原值，按当前知识库重判一次">重新核对</button>
+    <span class="fact-hint">请核对原件后手工改写，或先把证明材料补进知识库再点「重新核对」。存在未处理问题时导出会被拦截。</span>`;
+
+  $("#btn-recheck-facts").addEventListener("click", async (e) => {
+    await withBusy(e.target, async () => {
+      try {
+        const r = await api(`/api/projects/${state.projectId}/fact-check/reevaluate`, {
+          method: "POST",
+        });
+        await openProject(state.projectId);
+        selectSection(section.id);
+        toast(
+          r.unlocked || r.remasked
+            ? `重新核对完成：放行 ${r.unlocked} 条、仍需补充 ${r.placeholders_after} 处`
+            : "重新核对完成，没有变化",
+        );
+      } catch (err) {
+        toast(`重新核对失败：${err.message}`, true);
+      }
+    });
+  });
 }
 
 function selectSection(id) {

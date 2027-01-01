@@ -183,18 +183,92 @@ def apply(db: Session, section: BidSection, corpus: str | None = None) -> list[d
     return findings
 
 
+def reevaluate(db: Session, section: BidSection, corpus: str | None = None) -> list[dict]:
+    """带还原的重新核对：先把占位还原成原值，再按当前素材重判。
+
+    为什么需要它：事实是在生成那一刻判定的，那时知识库可能还没录素材，
+    于是「486 万元」被遮罩成待补充。事后把业绩材料录进知识库，如果只跑 apply()，
+    正文里的占位符会被 PLACEHOLDER_RE 直接跳过，永远判不出「现在有出处了」——
+    素材补得再全也不会解锁。所以重新核对必须先还原再判。
+    """
+    return _reevaluate_detail(db, section, corpus)[0]
+
+
+def _reevaluate_detail(
+    db: Session, section: BidSection, corpus: str | None = None
+) -> tuple[list[dict], list[str]]:
+    """重新核对的内部实现，顺带返回「被还原的原值」列表供统计放行条数。"""
+    if not settings.fact_check_enabled:
+        section.fact_warnings = ""
+        return [], []
+
+    if corpus is None:
+        corpus = build_corpus(db, section.project)
+
+    restored, values = _restore_for_recheck(section.content or "")
+    if restored != (section.content or ""):
+        section.content = restored
+
+    return apply(db, section, corpus), values
+
+
+_RAW_VALUE_RE = re.compile(r"原写\s*([^，）]+)")
+
+
+def _restore_for_recheck(text: str) -> tuple[str, list[str]]:
+    """重新核对前的还原：有原值的放回原值，没有原值的占位原样保留。
+
+    arith.restore_placeholders() 是为算术校验写的，无原值的占位会被替换成空字符串，
+    直接拿来用会把这些待补充项静默删掉——占位是留给人填的活口，不能因为重跑一次就没了。
+    """
+
+    def _repl(match: re.Match[str]) -> str:
+        raw = _RAW_VALUE_RE.search(match.group())
+        if raw is None:
+            return match.group()
+        value = raw.group(1).strip()
+        values.append(value)
+        return value
+
+    values: list[str] = []
+    return PLACEHOLDER_RE.sub(_repl, text or ""), values
+
+
 def apply_project(db: Session, project: BidProject) -> dict:
-    """对整个项目重跑核对（用于清理历史数据或改配置后补跑）。"""
+    """对整个项目重跑核对（用于清理历史数据、补录素材后解锁、改配置后补跑）。
+
+    返回的统计按「条」计而不是按「先后差」计：before/after 是占位总数，
+    unlocked 是原本被遮罩、这次因为素材里有出处而被放行的条数，
+    remasked 是还原后仍然查不到出处、重新遮回去的条数。
+    这样补了素材只解锁一部分时，也能看出「放行了 3 条、还差 2 条」。
+    """
     corpus = build_corpus(db, project)
     total = 0
     touched = 0
+    unlocked = 0
+    remasked = 0
+    before = sum(len(PLACEHOLDER_RE.findall(s.content or "")) for s in project.sections)
     for section in project.sections:
-        applied = apply(db, section, corpus)
+        applied, restored_values = _reevaluate_detail(db, section, corpus)
         if applied:
             total += len(applied)
             touched += 1
+        if restored_values:
+            # 占位被去掉后，原值要么留在正文里（有出处，放行），要么又被遮回去
+            body = norm(PLACEHOLDER_RE.sub("", section.content or ""))
+            freed = sum(1 for value in restored_values if norm(value) in body)
+            unlocked += freed
+            remasked += len(restored_values) - freed
     db.commit()
-    return {"sections_affected": touched, "facts_masked": total}
+    after = sum(len(PLACEHOLDER_RE.findall(s.content or "")) for s in project.sections)
+    return {
+        "sections_affected": touched,
+        "facts_masked": total,
+        "placeholders_before": before,
+        "placeholders_after": after,
+        "unlocked": unlocked,
+        "remasked": remasked,
+    }
 
 
 def load_warnings(section: BidSection) -> list[dict]:
@@ -215,3 +289,13 @@ def unhandled(project: BidProject) -> list[dict]:
             if not item.get("masked"):
                 blocked.append({"section": section.title, **item})
     return blocked
+
+
+def pending_placeholders(project: BidProject) -> list[dict]:
+    """正文里仍留着的【待补充】占位。遮罩只标记「这里缺出处」，没填就不算完成。"""
+    pending: list[dict] = []
+    for section in project.sections:
+        found = PLACEHOLDER_RE.findall(section.content or "")
+        if found:
+            pending.append({"section": section.title, "count": len(found), "sample": found[0][:60]})
+    return pending
