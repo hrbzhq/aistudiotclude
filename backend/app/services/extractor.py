@@ -605,6 +605,7 @@ def _merge(partials: list[dict], prescan_result: dict[str, list[str]]) -> Tender
 
 
 STAR_LIMIT = 60
+
 # 说明型/元信息句：它们描述"哪些条款是实质性要求"，本身不是实质性要求
 _STAR_NOISE = re.compile(
     r"本文件中标识|均为实质性要求|标注.{0,4}的条款|请投标人注意|"
@@ -618,6 +619,46 @@ def _keep_star(content: str) -> bool:
     if len(text) < 12:
         return False
     return not _STAR_NOISE.search(text)
+
+
+# 招标文件的四个必备章节。缺任何一块，对应的校验能力就会失去依据
+_REQUIRED_SECTIONS: tuple[tuple[str, str], ...] = (
+    ("评分办法", r"评分办法|评标办法|评分标准|综合评分法|评分因素|评审标准"),
+    ("投标文件格式", r"投标文件格式|响应文件格式|投标文件的组成|投标文件组成"),
+    ("资格要求", r"资格要求|资格审查|投标人资格|供应商资格"),
+    ("采购需求", r"采购需求|技术要求|服务要求|采购标的|项目概况"),
+)
+
+
+def assess_completeness(text: str, extraction: TenderExtraction) -> list[str]:
+    """输入完整性检查：这份文件够不够支撑废标清单与评分覆盖。
+
+    用户手里常常只有一个几页的招标公告，而评分办法、投标文件格式、资格要求
+    都在完整的招标文件里（往往还要 CA 证书才能下载）。这种情况下抽取结果全是 0，
+    合规校验会显示「缺失 0」，看起来像全部通过——这是最危险的一种误读，
+    所以必须在界面上明确告警，而不是让人自己从一堆 0 里猜。
+    """
+    compact = re.sub(r"\s+", "", text)
+    missing = [name for name, pattern in _REQUIRED_SECTIONS if not re.search(pattern, compact)]
+
+    warnings: list[str] = []
+    if len(missing) >= 2:
+        warnings.append(
+            f"该文件疑似仅为招标公告或节选：未发现「{'」「'.join(missing)}」相关内容，"
+            "废标清单与评分覆盖已失去依据，合规校验结果不可用。"
+            "请上传完整招标文件（含评分办法与投标文件格式章节）后重新解析。"
+        )
+    elif missing:
+        warnings.append(
+            f"未发现「{missing[0]}」章节，对应内容可能抽取为 0，请确认上传的是完整招标文件。"
+        )
+
+    # 原文有、系统没抽到：说明是抽取质量而不是文档问题，同样要说清楚
+    if re.search(r"评分办法|评标办法|评分标准|综合评分法|评分因素", compact) and not extraction.scoring_items:
+        warnings.append("原文含评分办法，但未抽出评分项，请人工核对评分表。")
+    if not extraction.star_requirements:
+        warnings.append("未抽到任何实质性条款（星号项），请人工核对原文件是否存在否决性条款。")
+    return warnings
 
 
 def _as_list(value: object) -> list:

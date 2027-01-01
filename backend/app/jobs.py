@@ -39,6 +39,12 @@ def parse_tender_job(tender_id: int) -> None:
 
             extraction = extractor.extract(parsed.text)
             tender.extracted_json = extractor.to_json(extraction)
+            # 输入完整性检查：只有公告时抽取结果全为 0，合规校验会显示「缺失 0」，
+            # 必须在解析提示里说清楚，否则等于给出虚假的安全感
+            completeness = extractor.assess_completeness(parsed.text, extraction)
+            if completeness:
+                joined = "；".join(completeness)
+                tender.parse_warning = f"{tender.parse_warning}；{joined}"[:2000] if tender.parse_warning else joined[:2000]
             tender.parse_status = "ready"
             db.commit()
             logger.info(
