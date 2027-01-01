@@ -1,3 +1,0 @@
-演示包为控制体积已移除该扫描件 PDF 原件（约 58MB）。
-解析结果仍完整保存在数据库中，可在「招标解析 → 查看抽取结果」查看。
-如需重新体验扫描件 OCR，请用 acceptance/scripts/generate_dataset.py 生成样本。

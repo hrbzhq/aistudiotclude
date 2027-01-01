@@ -7,6 +7,20 @@ venv/
 # 运行时数据（含上传的招标文件、知识库、导出的标书，切勿入库）
 backend/data/
 data/
+# 每一次实测/演练用的数据目录，命名不固定，统一挡掉
+backend/data_*/
+
+# 用户上传的原始业务文件（含客户招标/投标正文，绝对不能入库）
+.uploads/
+
+# 打包与验证过程产生的中间目录
+demo_pkg/
+.screenshots/
+.trae-html-share-packages/
+
+# 生成物
+/deliverables/
+/*.docx
 
 # 环境变量（含模型地址与密钥）
 .env
