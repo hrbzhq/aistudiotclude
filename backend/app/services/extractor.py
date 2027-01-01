@@ -468,24 +468,26 @@ def _merge(partials: list[dict], prescan_result: dict[str, list[str]]) -> Tender
                 }
             )
 
-    # 规则预扫描的候选若模型漏掉，作为兜底补进来（宁可多提示人工复核，不可漏）
-    for candidate in prescan_result.get("star_candidates", []):
-        if len(merged.star_requirements) >= STAR_LIMIT:
-            break
-        if not _keep_star(candidate):
-            continue
-        key = re.sub(r"\s+", "", candidate)[:40]
-        if key in seen_star:
-            continue
-        seen_star.add(key)
-        merged.star_requirements.append(
-            {
-                "id": f"S{len(merged.star_requirements) + 1}",
-                "content": candidate,
-                "category": "其他",
-                "is_star": True,
-            }
-        )
+    # 规则预扫描的候选只在模型明显漏抽时兜底：模型已经抽出几十条时再补，
+    # 只会把普通技术条款一并塞进来，清单长到没人看，反而削弱废标清单的价值
+    if len(merged.star_requirements) < 20:
+        for candidate in prescan_result.get("star_candidates", []):
+            if len(merged.star_requirements) >= STAR_LIMIT:
+                break
+            if not _keep_star(candidate):
+                continue
+            key = re.sub(r"\s+", "", candidate)[:40]
+            if key in seen_star:
+                continue
+            seen_star.add(key)
+            merged.star_requirements.append(
+                {
+                    "id": f"S{len(merged.star_requirements) + 1}",
+                    "content": candidate,
+                    "category": "其他",
+                    "is_star": True,
+                }
+            )
     merged.star_requirements = merged.star_requirements[:STAR_LIMIT]
 
     # ---- 资质 ----
