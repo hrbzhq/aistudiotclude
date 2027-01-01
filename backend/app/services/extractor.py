@@ -58,6 +58,64 @@ BUDGET_PATTERN = re.compile(
     r"[^\n]{0,60}?(?:采购预算|项目预算|预算金额|最高限价|招标控制价|采购控制价)[^\n]{0,80}"
 )
 
+# 前附表字段名 → 目标字段。表格按「款号 | 字段名 | 值」排列，也有「字段名 | 值」两列形式
+IDENT_LABELS: dict[str, str] = {
+    "项目名称": "name",
+    "采购项目": "name",
+    "项目编号": "code",
+    "采购编号": "code",
+    "招标编号": "code",
+    "采购人": "tenderer",
+    "招标人": "tenderer",
+    "采购单位": "tenderer",
+    "代理机构": "agency",
+    "采购代理机构": "agency",
+    "招标代理机构": "agency",
+}
+
+# 正文写法：「…就333（项目名称）（项目编号：444）项目进行竞争性磋商招标」
+_PROSE_NAME = re.compile(r"([\u4e00-\u9fa5A-Za-z0-9]{2,60})\s*（项目名称）")
+_PROSE_CODE = re.compile(r"项目编号\s*[:：]\s*([A-Za-z0-9\-_/（）()]{2,40})")
+
+# 前导虚词：「就333（项目名称）」里的「就」不属于名称
+_LEAD_WORDS = re.compile(r"^[就为受本系是即及与和对将把]")
+
+
+def _scan_identifiers(text: str) -> dict[str, list[str]]:
+    """项目名称 / 编号 / 招标人 / 代理机构的候选，按可信度排序。
+
+    这四个字段直接印在标书封面上，模型分窗阅读时经常把前附表整格内容
+    （含「于…之前不得启封」这类句子）当成项目名称，所以单独走一遍结构化扫描。
+
+    表格按「切单元格 → 找字段名列 → 取右边第一个非空格」处理，不用整行正则：
+    前附表的款号列形如「第二章第 2.1 款」，中间带空格，整行正则很容易错位。
+    """
+    buckets: dict[str, list[str]] = {"name": [], "code": [], "tenderer": [], "agency": []}
+
+    for line in text.split("\n"):
+        if line.count("|") < 2:
+            continue
+        cells = [cell.strip() for cell in line.split("|")]
+        for index, cell in enumerate(cells[:-1]):
+            target = IDENT_LABELS.get(cell)
+            if target is None:
+                continue
+            value = next((c for c in cells[index + 1 :] if c), "")
+            if value and value not in buckets[target]:
+                buckets[target].append(value)
+
+    for match in _PROSE_NAME.finditer(text):
+        value = _LEAD_WORDS.sub("", match.group(1))
+        if value and value not in buckets["name"]:
+            buckets["name"].append(value)
+
+    for match in _PROSE_CODE.finditer(text):
+        value = match.group(1)
+        if value and value not in buckets["code"]:
+            buckets["code"].append(value)
+
+    return {f"{key}_candidates": values[:10] for key, values in buckets.items()}
+
 
 def prescan(text: str, limit: int = 80) -> dict[str, list[str]]:
     """规则预扫描，返回候选清单供 prompt 参考与字段兜底。"""
@@ -70,6 +128,7 @@ def prescan(text: str, limit: int = 80) -> dict[str, list[str]]:
         "deadline_candidates": deadlines,
         "bond_candidates": bonds,
         "budget_candidates": budgets,
+        **_scan_identifiers(text),
     }
 
 
@@ -92,7 +151,10 @@ _SYSTEM = """你是一名从业 15 年的招投标专家，擅长逐条拆解招
 1. 只抽取原文中明确出现的内容，禁止推测、禁止补全、禁止编造。
 2. 星号项（★/▲）、否决项、实质性要求必须逐字保留原文表述，不得改写、不得概括。
 3. 原文没有的信息，字符串填空字符串 ""，数组填空数组 []，不要写 "未提及" 之类的占位词。
-4. 只输出 JSON，不要任何解释文字，不要 Markdown 代码块。"""
+4. 项目名称、项目编号、招标人、代理机构只取封面或磋商须知前附表中该字段对应的值。
+   不得把表格其它单元格、相邻字段或正文句子拼进来——常见错误是把「封套上应载明的信息」
+   整格当成项目名称，结果带出「…于某时之前不得启封」这类句子。
+5. 只输出 JSON，不要任何解释文字，不要 Markdown 代码块。"""
 
 
 _WINDOW_PROMPT = """下面是招标文件的一个片段（第 {idx}/{total} 段）。
@@ -373,10 +435,41 @@ def _normalize_amount(value: str, candidates: list[str], keywords: tuple[str, ..
     return _pick_amount(candidates, keywords) or value
 
 
-def _fill_scalars_from_prescan(merged: TenderExtraction, prescan_result: dict[str, list[str]]) -> None:
-    """把三个关键标量补齐并归一。
+# 名称类字段里出现这些词，说明抓到的是表格行或正文句，不是字段值
+_IDENT_REJECT = re.compile(r"款|项目名称|项目编号|采购人|招标人|代理机构|[，。；]")
+_CJK = re.compile(r"[\u4e00-\u9fa5]")
 
-    模型漏答时用规则候选兜底；模型答了但格式脏（多个金额、夹带后文）时也按候选纠正。
+
+def _clean_identifier(value: str, max_len: int, *, allow_cjk: bool = True) -> str:
+    text = re.sub(r"\s+", "", (value or "").strip("　 |（）()【】[]：:，,、;；"))
+    if not text or "|" in text or len(text) > max_len:
+        return ""
+    if _IDENT_REJECT.search(text):
+        return ""
+    if not allow_cjk and _CJK.search(text):
+        return ""
+    return text
+
+
+def _normalize_identifier(
+    value: str, candidates: list[str], max_len: int, *, allow_cjk: bool = True
+) -> str:
+    """洗掉封面字段里的拼接串；洗不干净就退回结构化候选，再不行就留空。"""
+    cleaned = _clean_identifier(value, max_len, allow_cjk=allow_cjk)
+    if cleaned:
+        return cleaned
+    for candidate in candidates:
+        cleaned = _clean_identifier(candidate, max_len, allow_cjk=allow_cjk)
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def _fill_scalars_from_prescan(merged: TenderExtraction, prescan_result: dict[str, list[str]]) -> None:
+    """把关键标量补齐并归一。
+
+    模型漏答时用规则候选兜底；模型答了但格式脏（多个金额、夹带后文、整格表格）
+    时也按候选纠正——这些字段会直接印在标书封面上，错一个字整份文件都不能交。
     """
     merged.bid_deadline = _normalize_deadline(
         merged.bid_deadline, prescan_result.get("deadline_candidates") or []
@@ -390,6 +483,21 @@ def _fill_scalars_from_prescan(merged: TenderExtraction, prescan_result: dict[st
         merged.budget,
         prescan_result.get("budget_candidates") or [],
         ("采购预算", "项目预算", "预算金额", "最高限价", "招标控制价", "采购控制价"),
+    )
+    merged.project_name = _normalize_identifier(
+        merged.project_name, prescan_result.get("name_candidates") or [], 80
+    )
+    merged.project_code = _normalize_identifier(
+        merged.project_code,
+        prescan_result.get("code_candidates") or [],
+        40,
+        allow_cjk=False,
+    )
+    merged.tenderer = _normalize_identifier(
+        merged.tenderer, prescan_result.get("tenderer_candidates") or [], 60
+    )
+    merged.agency = _normalize_identifier(
+        merged.agency, prescan_result.get("agency_candidates") or [], 60
     )
 
 

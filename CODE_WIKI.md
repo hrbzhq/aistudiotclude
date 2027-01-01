@@ -171,12 +171,13 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 
 | 函数 | 行号 | 职责 |
 |------|------|------|
-| [prescan()](file:///workspace/backend/app/services/extractor.py#L62-L73) | L62 | 正则预扫描废标条款、截止时间、保证金、预算四类候选 |
-| [_build_hint()](file:///workspace/backend/app/services/extractor.py#L119-L148) | L119 | 把四类候选拼成每个窗口的提示块 |
-| [extract()](file:///workspace/backend/app/services/extractor.py#L150-L174) | L150 | 分窗抽取主流程 |
-| [_merge()](file:///workspace/backend/app/services/extractor.py#L177-L290) | L177 | 多窗结果合并去重；**规则候选兜底补入星号项** |
-| [_fill_scalars_from_prescan()](file:///workspace/backend/app/services/extractor.py#L376-L393) | L376 | 截止时间/保证金/预算的兜底与归一（模型漏答或答脏时纠正） |
-| [to_json()](file:///workspace/backend/app/services/extractor.py#L396-L397) / [from_json()](file:///workspace/backend/app/services/extractor.py#L400-L404) | L396/L400 | 与 `Tender.extracted_json` 互转 |
+| [prescan()](file:///workspace/backend/app/services/extractor.py#L120-L133) | L120 | 正则预扫描废标条款、截止时间、保证金、预算，并汇总封面字段候选 |
+| [_scan_identifiers()](file:///workspace/backend/app/services/extractor.py#L84-L117) | L84 | 项目名称/编号/招标人/代理机构的候选：前附表切单元格 + 正文「X（项目名称）」 |
+| [_build_hint()](file:///workspace/backend/app/services/extractor.py#L181-L209) | L181 | 把各类候选拼成每个窗口的提示块 |
+| [extract()](file:///workspace/backend/app/services/extractor.py#L212-L236) | L212 | 分窗抽取主流程 |
+| [_merge()](file:///workspace/backend/app/services/extractor.py#L239-L352) | L239 | 多窗结果合并去重；**规则候选兜底补入星号项** |
+| [_fill_scalars_from_prescan()](file:///workspace/backend/app/services/extractor.py#L468-L501) | L468 | 截止时间/保证金/预算/封面四个名称字段的兜底与归一 |
+| [to_json()](file:///workspace/backend/app/services/extractor.py#L504-L505) / [from_json()](file:///workspace/backend/app/services/extractor.py#L508-L512) | L504/L508 | 与 `Tender.extracted_json` 互转 |
 
 抽取采用「规则预扫描 + LLM 分窗」两步，而不是直接扔给模型：
 预扫描给出高召回候选清单塞进每个窗口的 prompt，显著降低长文档漏项率。
@@ -191,6 +192,18 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 在 `_merge` 之后还要过一遍归一：模型漏答就从候选补，模型答成
 「860 万元 投标截止时间：… 保证金：10 万元」这种粘连串时按候选纠正，
 金额个数不为 1 一律视为脏值。
+
+`project_name` / `project_code` / `tenderer` / `agency` 会直接印在标书封面上，
+所以单独走 [_scan_identifiers()](file:///workspace/backend/app/services/extractor.py#L84-L117)：
+先把前附表按 `|` 切成单元格，找到「项目名称 / 采购项目 / 采购人 / 代理机构」这类字段名，
+取它右边第一个非空格；再用正文里的「就333（项目名称）」兜底。
+
+为什么不用整行正则：前附表的款号列形如「第二章第 2.1 款」，中间带空格，
+正则很容易错位，一旦错位就会把「封套上应载明的信息」整格当成项目名称——
+这正是曾经出现在标书封面上的「333 项目编号：444 "于某时之前不得启封"」的来源。
+[_clean_identifier()](file:///workspace/backend/app/services/extractor.py#L443-L451) 负责兜底清洗：
+含 `|`、含「款/项目名称/项目编号」等结构词、含中文标点、超长、或编号里混入汉字，一律判脏，
+脏值改用候选，候选也没有就留空（封面会退化成项目名，不会印一串错字）。
 
 > 这是刻意的「偏心」设计：星号项误报的成本是人工看一眼，漏报的成本是废标。
 
