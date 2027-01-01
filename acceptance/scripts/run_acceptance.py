@@ -260,7 +260,7 @@ def main() -> int:
         gold = json.loads(gold_path.read_text(encoding="utf-8"))
         sample = gold["file"]
         print(f"\n3) 样本 {sample}")
-        sample_result: dict = {"file": sample, "form": gold["form"]}
+        sample_result: dict = {"file": sample, "form": gold.get("form", "电子版")}
 
         # 2.1 上传并等待解析
         path = dataset / "tender" / sample
@@ -293,7 +293,25 @@ def main() -> int:
         sample_result["parse_status"] = detail.get("parse_status")
         sample_result["parse_warning"] = detail.get("parse_warning")
 
-        # 2.2 比对抽取结果
+        # 2.2 标量字段（直接印在封面上），逐个比对
+        scalar_gold = gold.get("scalars") or {}
+        if scalar_gold:
+            scalar_hits = 0
+            rows: list[dict] = []
+            for key, expect in scalar_gold.items():
+                actual = str(extraction.get(key, "") or "")
+                ok = norm(actual) == norm(str(expect))
+                scalar_hits += int(ok)
+                rows.append({"field": key, "expect": expect, "actual": actual, "ok": ok})
+            print(f"   标量 {scalar_hits}/{len(scalar_gold)} 正确")
+            for row in rows:
+                if not row["ok"]:
+                    print(f"     [错] {row['field']}：期望 {row['expect']!r} 实得 {row['actual']!r}")
+            sample_result["scalars"] = {
+                "hit": scalar_hits, "total": len(scalar_gold), "detail": rows
+            }
+
+        # 2.3 比对抽取结果
         star_sys = [i.get("content", "") for i in extraction.get("star_requirements", [])]
         qual_sys = [
             f"{i.get('name', '')} {i.get('requirement', '')}".strip()
@@ -301,16 +319,28 @@ def main() -> int:
         ]
         score_sys = [i.get("item", "") for i in extraction.get("scoring_items", [])]
 
-        g_star = grade(gold["star_requirements"], star_sys)
-        g_qual = grade(gold["qualifications"], qual_sys)
-        g_score = grade(gold["scoring_items"], score_sys)
+        # 标注里没写的项视为「本次不评」；显式写成空数组表示「真值为 0」，
+        # 用来验证系统不会凭空造出条款，两者不能混为一谈
+        g_star = grade(gold.get("star_requirements") or [], star_sys)
+        g_qual = grade(gold.get("qualifications") or [], qual_sys)
+        g_score = grade(gold.get("scoring_items") or [], score_sys)
 
-        print(f"   星号项召回 {g_star['hit']}/{g_star['gold_total']} = {g_star['recall']}  "
-              f"误报 {len(g_star['false_positive'])}")
+        def _show(label: str, key: str, g: dict, sys_texts: list[str]) -> None:
+            if key not in gold:
+                print(f"   {label} 未标注，跳过")
+                return
+            if g["gold_total"] == 0:
+                extra = "（均属误报）" if sys_texts else "（正确保持为空）"
+                print(f"   {label} 真值为 0，系统抽出 {len(sys_texts)} 条{extra}")
+                return
+            print(f"   {label}召回 {g['hit']}/{g['gold_total']} = {g['recall']}  "
+                  f"误报 {len(g['false_positive'])}")
+
+        _show("星号项", "star_requirements", g_star, star_sys)
         if g_star["composite_hits"]:
             print(f"   （其中 {g_star['composite_hits']} 条为复合条款，按分句覆盖判定）")
-        print(f"   资质召回 {g_qual['hit']}/{g_qual['gold_total']} = {g_qual['recall']}")
-        print(f"   评分项召回 {g_score['hit']}/{g_score['gold_total']} = {g_score['recall']}")
+        _show("资质", "qualifications", g_qual, qual_sys)
+        _show("评分项", "scoring_items", g_score, score_sys)
         for miss in g_star["misses"]:
             print(f"     [漏检] {miss['id']} ({miss.get('trap', '-')}): {miss['text'][:50]}")
 

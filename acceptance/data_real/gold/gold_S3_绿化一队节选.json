@@ -1,0 +1,17 @@
+{
+  "note": "该项目只上传了 5 页节选（招标公告 + 部分前附表），原文无星号项与评分表，因此 star/scoring 标注为空数组是有意义的「真值为 0」，可用来验证系统不会凭空造出条款。",
+  "file": "绿化一队2027年园林绿化养护服务_招标文件.pdf",
+  "form": "电子版（仅 5 页节选）",
+  "sample_id": "S3",
+  "scalars": {
+    "project_name": "绿化一队2027年养护维护管理园林绿化管理服务采购项目",
+    "project_code": "JBCH2026037",
+    "tenderer": "北京市东城区绿化一队",
+    "agency": "北京建标诚和工程咨询有限公司",
+    "budget": "536.764416万元",
+    "bid_deadline": "2027年1月18日9:30"
+  },
+  "star_requirements": [],
+  "scoring_items": [],
+  "project_code": "JBCH2026037"
+}
