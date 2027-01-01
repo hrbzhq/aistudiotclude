@@ -137,13 +137,15 @@ _SCORE_ITEM_COLS = ("评分因素", "评分项", "评审因素", "评审项目",
 _SCORE_SCORE_COLS = ("分值", "标准分", "满分", "分数", "权重")
 _SCORE_CRIT_COLS = ("评分标准", "评审标准", "评分细则", "评审细则", "评分办法")
 
-# 投标文件格式章节：抓「一、投标函」这类条目，作为应提交材料清单
+# 投标文件格式章节：「一、资格证明文件格式」是分组，其下「1 xxx」「1-1 xxx」才是具体材料条目
 _DOC_SECTION = re.compile(r"投标文件格式|响应文件格式|投标文件的组成|投标文件组成|响应文件组成")
-_DOC_ITEM = re.compile(
-    r"^(?:[一二三四五六七八九十]{1,3}[、.．]"
-    r"|\d{1,2}[、．)](?!\d)"
-    r"|[（(][一二三四五六七八九十]{1,3}[）)])\s*([^\n|]{2,40})$"
-)
+_DOC_GROUP = re.compile(r"^[一二三四五六七八九十]{1,3}[、.．]\s*(\S.{1,40})$")
+_DOC_SUB = re.compile(r"^(\d{1,2}(?:-\d{1,2})?)[、.．]?\s+(\S.{1,40})$")
+# 一行里粘了两个条目：「1-1 营业执照等证明文件1-2 投标人资格声明书」
+_DOC_GLUED = re.compile(r"(\d{1,2}-\d{1,2})\s*([^\d]{2,40}?)(?=\d{1,2}-\d{1,2}\s|$)")
+# 条目名里不该出现的叙述性词：出现说明抓到的是正文段落，不是材料名
+_DOC_PROSE = ("按照", "应当", "不得", "投标人应", "采购人应", "本部分", "本规定",
+              "以下", "以上", "万元", "请仔细阅读", "应按", "（如", "，")
 # 评分表没有独立「分值」列时，分值写在评分标准里：「满分 10 分」「得 5 分」
 _SCORE_NUM = re.compile(r"(\d+(?:\.\d+)?)\s*分")
 # 材料清单条目应以这些词结尾（投标函 / 开标一览表 / 资格证明 / 承诺书…）
@@ -237,10 +239,14 @@ def _scan_scoring_tables(text: str) -> list[dict[str, object]]:
 
 
 def _scan_document_list(text: str) -> list[str]:
-    """「投标文件格式」章节下的条目列表，就是这家招标方要求装订的材料清单。
+    """「投标文件格式」章节下的材料清单，精确到条目级。
 
     章节名在目录和正文里各出现一次，目录那条带点线（「第七章 投标文件格式.....61」），
-    所以从后往前找第一条不带点线的；条目采集到下一个「第 X 章」为止。
+    所以从后往前找第一条不带点线的。章节内部结构是：
+        一、资格证明文件格式      ← 分组
+        1 满足《政府采购法》第二十二条规定   ← 二级条目
+        1-1 营业执照等证明文件     ← 三级条目（有时两个粘在一行）
+    输出时给三级条目前缀上分组名，投标专员按这个清单逐项准备即可。
     """
     lines = [line.strip() for line in text.split("\n")]
     headings = [
@@ -254,18 +260,38 @@ def _scan_document_list(text: str) -> list[str]:
 
     for start in reversed(headings):
         items: list[str] = []
-        for line in lines[start + 1 : start + 800]:
+        group = ""
+        for line in lines[start + 1 : start + 900]:
             if re.match(r"^第[一二三四五六七八九十]+章", line):
                 break
-            match = _DOC_ITEM.match(line)
-            if not match:
+            if not line or len(line) > 80:
                 continue
-            value = match.group(1).strip(" .、．")
-            # 只收"格式名称"类条目：以函/表/书/证明等结尾，或本身带"格式"二字
-            if not (value.endswith(_DOC_TAILS) or "格式" in value):
+
+            group_match = _DOC_GROUP.match(line)
+            if group_match:
+                raw = group_match.group(1).strip(" ：:、.")
+                # 只有「…格式」才是分组标题；「一、本规定自发布之日起执行」这类是正文
+                if raw.endswith("格式") and len(raw) <= 20:
+                    group = raw[:-2].strip(" ：:、.")
                 continue
-            if 2 <= len(value) <= 40 and value not in items:
-                items.append(value)
+
+            candidates = _DOC_GLUED.findall(line) or []
+            if candidates:
+                pairs = [(num, title.strip(" ：:。.")) for num, title in candidates]
+            else:
+                sub = _DOC_SUB.match(line)
+                if not sub:
+                    continue
+                pairs = [(sub.group(1), sub.group(2).strip(" ：:。."))]
+
+            for number, title in pairs:
+                if not (2 <= len(title) <= 40):
+                    continue
+                if any(word in title for word in _DOC_PROSE):
+                    continue
+                label = f"{group}：{title}" if group else title
+                if label not in items:
+                    items.append(label)
             if len(items) >= 40:
                 break
         if items:
