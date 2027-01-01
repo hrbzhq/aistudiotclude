@@ -84,6 +84,11 @@ def check_compliance(
     results: list[ComplianceItemOut] = []
     requirements = extraction.star_requirements
 
+    # 一条星号项都没有时，"缺失 0 条"是假象：真正的问题是没东西可校验，
+    # 而不是标书做得合规。必须把结论标成不可用，否则界面一片绿色最误导人。
+    if not requirements:
+        return _insufficient_input(db, project, sections)
+
     for start in range(0, len(requirements), BATCH_SIZE):
         batch = requirements[start : start + BATCH_SIZE]
         req_text = "\n".join(
@@ -133,6 +138,28 @@ def check_compliance(
         items=results,
     )
 
+    project.compliance_json = json.dumps(report.model_dump(), ensure_ascii=False)
+    db.commit()
+    return report
+
+
+def _insufficient_input(
+    db: Session, project: BidProject, sections: list[BidSection]
+) -> ComplianceReport:
+    """没有可校验的星号项时，明确返回「结论不可用」，而不是一份全零的合格报告。"""
+    tender = getattr(project, "tender", None)
+    warning = (getattr(tender, "parse_warning", "") or "").strip()
+    filled = sum(1 for s in sections if (s.content or "").strip())
+    message = (
+        "招标文件未抽到任何星号项/否决性条款，本次没有可校验的要求——"
+        "「缺失 0 条」不代表合规，只代表无从判断，请人工核对原文件是否完整。"
+        f"（当前 {len(sections)} 个章节，其中 {filled} 章有正文）"
+    )
+    if warning:
+        message += f" 解析提示：{warning[:300]}"
+
+    logger.warning("项目 %s 合规校验不可用：%s", project.id, message[:120])
+    report = ComplianceReport(status="insufficient_input", message=message)
     project.compliance_json = json.dumps(report.model_dump(), ensure_ascii=False)
     db.commit()
     return report

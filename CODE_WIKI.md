@@ -257,12 +257,17 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 | 函数 | 行号 | 职责 |
 |------|------|------|
 | [check_compliance()](file:///workspace/backend/app/services/compliance.py#L66-L138) | L66 | 按 `requirement_refs` 反查章节，批量判定三态，写回 `project.compliance_json` |
-| [_build_ref_map()](file:///workspace/backend/app/services/compliance.py#L149-L158) | L149 | 要求编号 → 章节列表 |
-| [_build_excerpts()](file:///workspace/backend/app/services/compliance.py#L160-L174) | L160 | 只摘取绑定章节的正文（每章 1500 字），避免全文塞爆上下文 |
-| [load_report()](file:///workspace/backend/app/services/compliance.py#L141-L147) | L141 | 读取最近一次校验结果 |
+| [_insufficient_input()](file:///workspace/backend/app/services/compliance.py#L146-L166) | L146 | 一条星号项都没抽到时返回 `status=insufficient_input`，不产出全零的"合格"报告 |
+| [_build_ref_map()](file:///workspace/backend/app/services/compliance.py#L176-L185) | L176 | 要求编号 → 章节列表 |
+| [_build_excerpts()](file:///workspace/backend/app/services/compliance.py#L187-L199) | L187 | 只摘取绑定章节的正文（每章 1500 字），避免全文塞爆上下文 |
+| [load_report()](file:///workspace/backend/app/services/compliance.py#L168-L174) | L168 | 读取最近一次校验结果 |
 
 三态判定：`covered` / `partial` / `missing`。模型未给出有效判断时**保守降级**：
 有绑定章节→`partial`，无绑定章节→`missing`，把不确定性交给人工复核。
+
+报告顶层还有 `status` / `message`：当招标文件没抽出任何星号项时返回
+`insufficient_input`，前端显示「本次无法校验」而不是一排 0 —— 否则
+「覆盖 0 / 缺失 0」看起来像"全部合规"，是最危险的一种假象。
 
 批次大小 `BATCH_SIZE = 8`，控制单次 token 消耗。
 

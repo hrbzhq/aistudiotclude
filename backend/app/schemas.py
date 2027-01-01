@@ -160,6 +160,9 @@ class ComplianceItemOut(BaseModel):
 
 
 class ComplianceReport(BaseModel):
+    # ok：正常校验；insufficient_input：没有可校验的要求，结论不可用
+    status: str = Field(default="ok", description="ok / insufficient_input")
+    message: str = ""
     total: int = 0
     covered: int = 0
     partial: int = 0

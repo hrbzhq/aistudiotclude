@@ -636,7 +636,9 @@ $("#btn-compliance").addEventListener("click", async (e) => {
     try {
       const report = await api(`/api/projects/${state.projectId}/compliance`, { method: "POST" });
       renderCompliance(report);
-      toast(`校验完成：缺失 ${report.missing} 条`);
+      toast(report.status === "insufficient_input"
+        ? "校验完成：招标文件无可校验的要求，结论不可用"
+        : `校验完成：缺失 ${report.missing} 条`);
     } catch (err) {
       toast(`校验失败：${err.message}`, true);
     }
@@ -646,17 +648,27 @@ $("#btn-compliance").addEventListener("click", async (e) => {
 async function loadCompliance(projectId, showAlways = true) {
   try {
     const report = await api(`/api/projects/${projectId}/compliance`);
-    if (report.total || showAlways) renderCompliance(report);
+    if (report.total || report.status === "insufficient_input" || showAlways) renderCompliance(report);
   } catch { /* 尚未校验过，忽略 */ }
 }
 
 function renderCompliance(report) {
   const panel = $("#compliance-panel");
-  if (!report.total) {
+  if (!report.total && report.status !== "insufficient_input") {
     panel.classList.add("hidden");
     return;
   }
   panel.classList.remove("hidden");
+
+  // 没有可校验的要求时不能显示一排 0：那看着像「全部合规」
+  if (report.status === "insufficient_input") {
+    panel.innerHTML = `
+      <h3 style="margin-bottom:12px">合规校验结果</h3>
+      <div class="c-item missing">
+        <div><strong>本次无法校验</strong> · ${esc(report.message || "")}</div>
+      </div>`;
+    return;
+  }
 
   const statusLabel = { covered: "已响应", partial: "部分响应", missing: "未响应" };
   panel.innerHTML = `

@@ -127,8 +127,9 @@ def compliance_job(project_id: int) -> None:
             extraction = extractor.from_json(project.tender.extracted_json)
             report = compliance.check_compliance(db, project, extraction)
             logger.info(
-                "项目 %s 合规校验完成：覆盖 %s / 部分 %s / 缺失 %s",
+                "项目 %s 合规校验完成：%s，覆盖 %s / 部分 %s / 缺失 %s",
                 project_id,
+                report.status,
                 report.covered,
                 report.partial,
                 report.missing,

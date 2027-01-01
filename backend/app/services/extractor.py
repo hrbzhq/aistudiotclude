@@ -77,12 +77,35 @@ IDENT_LABELS: dict[str, str] = {
 # 长标签优先匹配，避免「项目编号/包号」被「项目编号」抢走
 _IDENT_LABELS_ORDERED = sorted(IDENT_LABELS.items(), key=lambda kv: -len(kv[0]))
 
+# 取值到下一个字段名为止。真实文件常把多个字段挤在一行、中间没有标点：
+#   「项目编号：ZB-2026-0815招标人：某某管委会招标代理机构：某某公司项目预算：人民币 860 万元…」
+# 贪婪取值会把后面几个字段一起吞掉，洗出「某某公司项目预算：人民币86」这种错值；
+# 更糟的是吞进来的「招标人/代理机构」会命中 _IDENT_REJECT，整条候选被丢，封面字段反而变空。
+_FIELD_BOUNDARY = "|".join(
+    re.escape(key)
+    for key in list(IDENT_LABELS)
+    + [
+        "项目预算", "采购预算", "预算金额", "最高限价", "招标控制价", "采购控制价",
+        "投标截止时间", "提交截止时间", "开标时间", "投标保证金", "保证金金额",
+        "采购方式", "标段划分", "项目概况", "采购需求", "服务期限",
+    ]
+)
+# 值的终止条件：下一个「字段名：」、句读、或行尾
+_VALUE_STOP = r"[:：]\s*(.+?)(?=(?:" + _FIELD_BOUNDARY + r")\s*[:：]|[，。；]|$)"
+_IDENT_LINE = {
+    label: re.compile(re.escape(label) + _VALUE_STOP) for label in IDENT_LABELS
+}
+
 # 正文写法：「…就333（项目名称）（项目编号：444）项目进行竞争性磋商招标」
 _PROSE_NAME = re.compile(r"([\u4e00-\u9fa5A-Za-z0-9]{2,60})\s*（项目名称）")
 _PROSE_CODE = re.compile(r"项目编号\s*[:：]\s*([A-Za-z0-9\-_/（）()]{2,40})")
 
 # 前导虚词：「就333（项目名称）」里的「就」不属于名称
 _LEAD_WORDS = re.compile(r"^[就为受本系是即及与和对将把]")
+
+# 封面式标题行：「某某产业园区智能化系统建设项目 招标文件」
+# 有些文件通篇没有「（项目名称）」标记，也没有前附表，项目名只出现在这一行
+_TITLE_LINE = re.compile(r"^(?:#+\s*)?(.{2,80}?)\s*(?:招标文件|采购文件|磋商文件|谈判文件|询价文件|响应文件)\s*$")
 
 
 def _scan_identifiers(text: str) -> dict[str, list[str]]:
@@ -116,7 +139,7 @@ def _scan_identifiers(text: str) -> dict[str, list[str]]:
         # 正文行：政府采购文件常写成「采  购  人：XXX」，先删字间空格再匹配「标签：值」
         flat = re.sub(r"[ \t　]", "", line)
         for label, target in _IDENT_LABELS_ORDERED:
-            match = re.search(re.escape(label) + r"[:：]\s*([^\s，。；|]{1,80})", flat)
+            match = _IDENT_LINE[label].search(flat)
             if match:
                 add(target, match.group(1))
 
@@ -139,6 +162,23 @@ def _scan_identifiers(text: str) -> dict[str, list[str]]:
         value = match.group(1)
         if value and value not in buckets["code"]:
             buckets["code"].append(value)
+
+    # 兜底：连「（项目名称）」和前附表都没有时，项目名只在封面标题行上
+    if not buckets["name"]:
+        for row in [line.strip() for line in lines[:20] if line.strip()][:10]:
+            match = _TITLE_LINE.match(row)
+            if match is None:
+                continue
+            value = _LEAD_WORDS.sub("", re.sub(r"[#*　\s]+", "", match.group(1)))
+            # 「第一章 招标文件」这类章节标题也长得像封面行，用实体词再筛一道
+            if not 2 <= len(value) <= 80:
+                continue
+            if value.startswith(("第", "附件", "目录")):
+                continue
+            if not re.search(r"项目|工程|采购|系统|服务|建设|改造|养护", value):
+                continue
+            buckets["name"].append(value)
+            break
 
     return {f"{key}_candidates": values[:10] for key, values in buckets.items()}
 
@@ -750,7 +790,11 @@ _CJK = re.compile(r"[\u4e00-\u9fa5]")
 
 
 def _clean_identifier(value: str, max_len: int, *, allow_cjk: bool = True) -> str:
-    text = re.sub(r"\s+", "", (value or "").strip("　 |（）()【】[]：:，,、;；"))
+    # 「北京市昌平区城南街道办事处（以下简称采购人）」：括号是说明不是名称。
+    # 必须在去掉首尾括号之前摘掉，否则「）���被 strip 掉后这段说明就留在值里，
+    # 命中下面的 _IDENT_REJECT，整个招标人字段被丢掉。
+    text = re.sub(r"[（(](?:以下简称|下称|简称)[^）)]*[）)]\s*$", "", (value or "").strip())
+    text = re.sub(r"\s+", "", text.strip("　 |（）()【】[]：:，,、;；"))
     # PDF 抽取常把下一行的小标题粘到值尾，如「…有限公司目录」
     text = re.sub(r"(?:目录|招标公告|招标文件|投标邀请|正文)+$", "", text)
     if not text or "|" in text or len(text) > max_len:
