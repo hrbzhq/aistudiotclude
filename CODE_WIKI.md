@@ -281,7 +281,9 @@ PaddleOCR 的 `_collect_lines()` 用递归方式收集「(文本, 置信度)」�
 | [_add_heading()](file:///workspace/backend/app/services/exporter.py#L113-L118) | L113 | 一/二级标题，映射到 `Heading 1/2` 供目录域抓取 |
 | [_add_body()](file:///workspace/backend/app/services/exporter.py#L123-L159) | L123 | 正文渲染：去重章节标题，`【待补充】` 加粗；遇到 Markdown 表格块转真表格 |
 | [_add_runs()](file:///workspace/backend/app/services/exporter.py#L163-L173) | L163 | 段落/单元格共用的写文字方法，占位片段自动加粗 |
-| [_add_md_table()](file:///workspace/backend/app/services/exporter.py#L260-L291) | L260 | **Markdown 表格 → Word 表格**：认「表头 + 分隔行 + 数据行」，表头加粗居中、跨页重复，列对齐按 `:---:` 标记 |
+| [_add_md_table()](file:///workspace/backend/app/services/exporter.py#L260-L294) | L260 | **Markdown 表格 → Word 表格**：认「表头 + 分隔行 + 数据行」，表头加粗居中、跨页重复，列对齐按 `:---:` 标记 |
+| [_column_widths()](file:///workspace/backend/app/services/exporter.py#L310-L335) | L310 | **按内容长度分配列宽**：汉字算 2 个半角宽，取每列 75 分位算权重，每列保底 1.2cm，剩余按权重分；均分时「序号」会白占半页、长文本列被挤成竖缝 |
+| [_fit_injected_tables()](file:///workspace/backend/app/services/template.py#L371-L417) | L371 | 注入正文后把表格宽度对齐主文档可用宽度：列宽是按 body 页宽算的，企业模板边距不同就会顶出正文区 |
 | [_set_table_borders()](file:///workspace/backend/app/services/exporter.py#L224-L246) | L224 | 手写 `w:tblBorders`，不依赖模板里是否有 Table Grid 样式（正文元素是整段搬进企业模板的，样式名到主文档会失效） |
 | [count_pending_placeholders()](file:///workspace/backend/app/services/exporter.py#L295-L297) | L295 | 统计未填占位，交付前必须清零 |
 

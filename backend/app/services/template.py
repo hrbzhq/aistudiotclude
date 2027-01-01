@@ -361,7 +361,57 @@ def _inject_body(doc: Document, body_doc: Document) -> bool:
         anchor._element.addprevious(element)
 
     anchor._element.getparent().remove(anchor._element)
+
+    # 正文表格的列宽是按 body 文档的页宽算的，而实际页面设置由企业模板决定。
+    # 模板页边距更宽时表格会顶出正文区，这里统一按主文档可用宽度重算一次。
+    _fit_injected_tables(doc, body_elements)
     return True
+
+
+def _fit_injected_tables(doc: Document, injected: list) -> int:
+    """把注入进来的表格宽度对齐主文档的可用宽度，返回调整过的表格数。"""
+    section = doc.sections[0]
+    usable = int((section.page_width - section.left_margin - section.right_margin) / 635)
+
+    changed = 0
+    for element in injected:
+        if element.tag != qn("w:tbl"):
+            continue
+        for tbl in element.iter(qn("w:tbl")):
+            grid = tbl.find(qn("w:tblGrid"))
+            if grid is None:
+                continue
+            cols = grid.findall(qn("w:gridCol"))
+            widths = [int(col.get(qn("w:w")) or 0) for col in cols]
+            total = sum(widths)
+            if not cols or total <= 0:
+                continue
+            if abs(total - usable) <= 20:  # 单位 twips，误差 20 约 0.035cm，不值得动
+                continue
+
+            scale = usable / total
+            new_widths = [max(1, int(width * scale)) for width in widths]
+            new_widths[-1] += usable - sum(new_widths)
+            for col, width in zip(cols, new_widths):
+                col.set(qn("w:w"), str(width))
+            for tr in tbl.findall(qn("w:tr")):
+                for tc, width in zip(tr.findall(qn("w:tc")), new_widths):
+                    tc_pr = tc.find(qn("w:tcPr"))
+                    if tc_pr is None:
+                        tc_pr = OxmlElement("w:tcPr")
+                        tc.insert(0, tc_pr)
+                    tc_w = tc_pr.find(qn("w:tcW"))
+                    if tc_w is None:
+                        tc_w = OxmlElement("w:tcW")
+                        tc_pr.insert(0, tc_w)
+                    tc_w.set(qn("w:type"), "dxa")
+                    tc_w.set(qn("w:w"), str(width))
+            tbl_w = tbl.tblPr.find(qn("w:tblW")) if tbl.tblPr is not None else None
+            if tbl_w is not None:
+                tbl_w.set(qn("w:type"), "dxa")
+                tbl_w.set(qn("w:w"), str(usable))
+            changed += 1
+    return changed
 
 
 def _find_anchor(doc: Document):

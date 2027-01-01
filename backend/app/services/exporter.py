@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt
+from docx.shared import Cm, Emu, Pt
 
 from ..config import settings
 from ..models import BidProject
@@ -287,9 +288,62 @@ def _add_md_table(doc: Document, block: list[str]) -> None:
                 align=aligns[col] if col < len(aligns) else WD_ALIGN_PARAGRAPH.LEFT,
             )
 
+    _apply_column_widths(table, [header, *rows], cols, _usable_width(doc))
+
     # 表格紧贴下一段会很挤，留一个空段落收口
     spacer = doc.add_paragraph()
     spacer.paragraph_format.space_after = Pt(6)
+
+
+def _display_width(text: str) -> int:
+    """按排版宽度估算字数：汉字/全角算 2，半角算 1。"""
+    return sum(
+        2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in (text or "")
+    )
+
+
+def _usable_width(doc: Document) -> int:
+    section = doc.sections[0]
+    return int(section.page_width - section.left_margin - section.right_margin)
+
+
+def _column_widths(rows: list[list[str]], cols: int, total: int) -> list[int]:
+    """按内容长度分配列宽，返回每列宽度（EMU）。
+
+    均分列宽时，「序号」这种两字列和「评分标准」那种整段文字的列一样宽，
+    前者浪费半页、后者被挤成一条竖缝。这里按内容长度定权重，再给每列留最小宽度，
+    避免某一列被压成看不见的窄条。
+    """
+    weights: list[float] = []
+    for col in range(cols):
+        lengths = sorted(_display_width(row[col]) for row in rows if col < len(row))
+        if not lengths:
+            lengths = [4]
+        # 取 75 分位而不是最大值：偶有一行超长的说明文字不该把整列撑掉半页
+        p75 = lengths[min(len(lengths) - 1, int(len(lengths) * 0.75))]
+        weights.append(max(4.0, p75 + 2.0))
+
+    min_width = int(Cm(1.2))
+    if total <= min_width * cols:
+        return [total // cols] * cols
+
+    spare = total - min_width * cols
+    weight_sum = sum(weights)
+    widths = [min_width + int(spare * weight / weight_sum) for weight in weights]
+    widths[-1] += total - sum(widths)  # 取整误差补给最后一列，保证总宽齐平
+    return widths
+
+
+def _apply_column_widths(
+    table, rows: list[list[str]], cols: int, total: int
+) -> None:
+    """写死列宽：autofit 必须关掉，否则 Word 会按自己的算法重算回去。"""
+    widths = _column_widths(rows, cols, total)
+    table.autofit = False
+    for col, width in enumerate(widths):
+        table.columns[col].width = Emu(width)
+        for row in table.rows:
+            row.cells[col].width = Emu(width)
 
 
 def count_pending_placeholders(project: BidProject) -> int:
