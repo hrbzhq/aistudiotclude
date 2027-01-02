@@ -113,6 +113,15 @@ python backend/scripts/smoke_test.py --base http://127.0.0.1:8080
 ├── docs/
 │   ├── ARCHITECTURE.md          架构设计、数据模型、Prompt 策略
 │   └── DEPLOY.md                私有化部署、模型选型、运维
+├── acceptance/                  验收：真实文件标注 + 自动比对
+│   ├── labels/                  人工标注（金标准，可直接编辑）
+│   ├── data_real/               由 labels 生成的数据集（运行产物，不入库）
+│   ├── scripts/                 prepare_real_dataset.py / run_acceptance.py
+│   └── report/                  历次验收报告（md/json 存档，docx 可重跑）
+├── scripts/                     项目级工具（不是服务的一部分）
+│   ├── build_deliverables.py    重建交付物：三份标书 + 汇报 Word
+│   └── package.py               打纯净版 / 演示版发布包
+├── deliverables/                生成的交付物（运行产物，不入库）
 ├── Dockerfile
 └── docker-compose.yml
 ```
